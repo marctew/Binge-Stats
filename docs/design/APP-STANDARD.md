@@ -176,6 +176,7 @@ One app at a time, each in its own commit:
 | Binge Stats | Done 2026-11-04: `/healthz`, `scripts/update.sh` and the Settings card; stays in Docker and Tailwind (section 1) |
 | claude-ops | Done 2026-11-04: restyled in place, design updates by hand only (section 1) |
 | Muddy Paws | Built to the standard 2026-11-05 (v1.0.0), with the extensions in sections 9–11: a login per person, phone ingest with device tokens, and secrets entered in Settings. Uses a venv (section 1) for `aiotractive` and `cryptography` |
+| SafeHarbour | Done 2026-12-02 (v1.0.0): Docker to systemd on LXC 464, restructured into the section 2 layout, restyled in graphite, `/api/v1` on `du_api.py`. Uses a venv (section 1) and pinned restic and rclone binaries; the unit's `ProtectSystem=strict` lets it write only its data folder and the restore share |
 
 Every app above except claude-ops is on the design updater.
 

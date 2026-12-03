@@ -110,7 +110,7 @@ The numbers in brackets are contrast ratios for the button text, checked in each
 |---|---|
 | Media | Binge Stats, The Back Room, PodBridge, Pinnarr |
 | Downloads | Encore, iPlayer Downloader |
-| Infrastructure | claude-ops |
+| Infrastructure | claude-ops, SafeHarbour |
 | Home | HomeForm, Vital Signs |
 | Files and tools | Patchbay, Aviary, Quiz |
 
@@ -545,7 +545,7 @@ These are Apache ECharts with one shared theme, from Binge Stats' `static/js/cha
 ## 13. Themes
 
 - **Three preferences:** Dark (the default), Light and System. They're stored per user if the app has logins, otherwise in `localStorage` under "theme". The control is the sun / moon / monitor segmented control in the sidebar footer.
-- **Setting the theme:** `data-theme` is set before first paint by the inline script in `partials/theme_head.html`, so the wrong theme never flashes. "System" follows the OS and reloads when the OS flips, so charts redraw.
+- **Setting the theme:** `data-theme` is set before first paint by the inline script in `partials/theme_head.html`, so the wrong theme never flashes. "System" follows the OS and reloads when the OS flips, so charts redraw. It doesn't reload for the flip Chrome makes when it previews a print (it previews in the light scheme), which would shut the print dialog.
 - **Checking both:** every screen is checked in both themes. The usual traps:
   - images or maps that only suit one theme. Binge darkens OpenStreetMap tiles in dark mode with a CSS filter; Google maps take the theme as their colour scheme (7.16).
   - hard-coded `white` or `black`, or any hex. Use tokens. The only exceptions are:
@@ -702,3 +702,4 @@ health = "http://127.0.0.1:8765/healthz" # anything below 500 counts as up
 | 2026-11-09 | No answer may sit in a shared cache, from Encore: Cloudflare kept Encore's signed-in JSON (no `Cache-Control`) and served it to anyone with no cookie. `APP-STANDARD.md` 12: every answer that isn't a static file is `no-store`, or `private, max-age=…` for what a browser may keep, never `public` and never missing, set for every response in `after_request` rather than for `text/html` only. 13: a shared Cache Rule keeps Cloudflare's edge cache off everything but `/static/` on the app hostnames. `du_api.image_response` now answers `private, max-age=86400` (was `public`), and `ApiCore.error` answers `no-store`; `API-STANDARD.md` 6 and 10 say so, and `check_api.py` checks status, errors and images for it. Apps fix their own `after_request` now; they get the `du_api` change on the next update. | Encore (source), Binge Stats, Docket, Muddy Paws, PodBridge, HomeForm, Box Office; claude-ops by hand |
 | 2026-11-09 | Page height on phones (`PWA-ICONS.md` 3.1), from HomeForm: `body` and `.shell` use `100dvh` (Safari's `100vh` made short pages scroll), plus `env(safe-area-inset-top)` in `display-mode: standalone`, since a home-screen app with the black-translucent status bar is told the screen is short by the status bar and the fixed bottom nav floated above the bottom edge. New `js/fit-screen.js` and `html.full-height` / `.fill` in `uniform.css` for a page exactly the screen's height whose list scrolls inside it. Never `overflow: hidden` on `html` or `body`. Apps get the CSS on update; a full-height page opts in. | HomeForm (source) |
 | 2026-11-13 | Glyph size with plain CSS, from Layer Lapse: the `icon()` macro's default class is Tailwind's `h-5 w-5`, which plain `uniform.css` didn't define, so `banner()`, `empty_state()`, `stat_tile()` and the `kebab()` button drew their glyph at the full size of their box. `uniform.css` now sizes `.h-5.w-5` like `.icon` (20px). `preview.html` uses the macros' own class for those samples. Apps can delete any local `.h-5.w-5` rule once they take this release. | Layer Lapse (source) |
+| 2026-12-02 | Printing with the theme on System, from SafeHarbour: Chrome previews a print in the light scheme, so on a dark OS the preview flipped `prefers-color-scheme`, `theme_head.html` reloaded the page and the print dialog shut at once (every page, every app on System). It now ignores the flip while printing and only reloads when the scheme differs from the one the page was drawn in. The inline script changes, so apps that hash it for their CSP must hash the new text. | SafeHarbour (source) |
