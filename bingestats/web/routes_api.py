@@ -533,30 +533,50 @@ def api_pins_widget():
     return err or jsonify(pin_api.widget(_db(), uid, pin_api.public_url(_db())))
 
 
-@bp.route("/shows/lookup")
-@require("read")
-def api_shows_lookup():
-    """One show by spoken title, for voice front ends (docs/specs/show-lookup.md). With no user,
-    no viewer block: never the owner's watch state by default."""
+def _lookup_args():
+    """q and the person for the voice lookups: (q, user or None, error). No user means nobody, never the owner."""
     from ..services import shows
     conn = _db()
     q = (request.args.get("q") or "").strip()
     if not 2 <= len(q) <= 100:
-        return _err("bad_request", "q must be 2 to 100 characters", 400)
-    user = None
+        return q, None, _err("bad_request", "q must be 2 to 100 characters", 400)
     raw_id, name = request.args.get("user_id"), request.args.get("user")
+    user = None
     if raw_id not in (None, ""):
         try:
             user = shows.find_user(conn, user_id=int(raw_id))
         except ValueError:
-            return _err("bad_request", "user_id must be a number", 400)
+            return q, None, _err("bad_request", "user_id must be a number", 400)
         if user is None:
-            return _err("not_found", "No such user", 404)
+            return q, None, _err("not_found", "No such user", 404)
     elif name not in (None, ""):
         user = shows.find_user(conn, name=name)
         if user is None:
-            return _err("not_found", "No such user", 404)
-    matches = shows.lookup(conn, q, user["id"] if user else None, limit=_int_arg("limit", 5, 1, shows.LOOKUP_MAX))
+            return q, None, _err("not_found", "No such user", 404)
+    return q, user, None
+
+
+@bp.route("/shows/lookup")
+@require("read")
+def api_shows_lookup():
+    """One show by spoken title, for voice front ends (docs/specs/show-lookup.md)."""
+    from ..services import shows
+    q, user, err = _lookup_args()
+    if err:
+        return err
+    matches = shows.lookup(_db(), q, user["id"] if user else None, limit=_int_arg("limit", 5, 1, shows.LOOKUP_MAX))
+    return jsonify({"q": q, "user": user, "matches": matches})
+
+
+@bp.route("/films/lookup")
+@require("read")
+def api_films_lookup():
+    """One film by spoken title: in Plex, and has this person seen it (docs/specs/film-lookup.md)."""
+    from ..services import films, shows
+    q, user, err = _lookup_args()
+    if err:
+        return err
+    matches = films.lookup(_db(), q, user["id"] if user else None, limit=_int_arg("limit", 5, 1, shows.LOOKUP_MAX))
     return jsonify({"q": q, "user": user, "matches": matches})
 
 

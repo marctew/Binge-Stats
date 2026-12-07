@@ -77,6 +77,13 @@ def test_exact_then_starts_with_then_contains(lib):
     assert [m["tvdb_id"] for m in shows.lookup(lib, "order", None, NOW)] == [ORDER, LAW, SVU]   # "the" dropped: exact
 
 
+def test_the_breaks_a_tie(lib):
+    lib.execute("INSERT INTO media_items (rating_key, server_id, type, guid, title, tvdb_id) "
+                "VALUES (71, 1, 'show', 'plex://show/o2', 'Order', 3003)")
+    assert [m["title"] for m in shows.lookup(lib, "the order", None, NOW)][:2] == ["The Order", "Order"]
+    assert [m["title"] for m in shows.lookup(lib, "order", None, NOW)][:2] == ["Order", "The Order"]
+
+
 def test_limit_and_no_hits(lib):
     assert len(shows.lookup(lib, "order", None, NOW, limit=1)) == 1
     assert len(shows.lookup(lib, "o", None, NOW, limit=99)) <= shows.LOOKUP_MAX
