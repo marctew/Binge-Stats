@@ -9,6 +9,9 @@ the library have no completion.
 Abandoned: at least one watched episode, below 100 %, no play of the show for
 `abandoned.days`, and the show still in the library.
 
+Watched includes Plex's own flags (docs/specs/plex-watched.md), and a flag's
+last-viewed time counts as a play's start for "last played".
+
 Computed on query and cached for 10 minutes per user (per process).
 """
 from __future__ import annotations
@@ -18,6 +21,7 @@ import time
 from collections import defaultdict
 
 from . import settings
+from . import watched as watched_svc
 from .binges import show_guids, show_key
 
 CACHE_S = 600
@@ -66,6 +70,9 @@ def _compute(conn: sqlite3.Connection, user_id: int | None, show_rating_key: int
         "SELECT p.user_id, p.guid, p.watched, p.started_at, p.grandparent_guid, p.grandparent_rating_key, "
         "p.grandparent_title, COALESCE(u.friendly_name, u.username) AS user_name "
         f"FROM plays p LEFT JOIN users u ON u.id = p.user_id WHERE {' AND '.join(where)}", params).fetchall()
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, COALESCE(friendly_name, username) AS name FROM users")}
+    rows += [{**dict(r), "watched": 1, "user_name": names.get(r["user_id"])}      # Plex's own flags count as watched
+             for r in watched_svc.episodes(conn, user_id)]
     acc: dict[tuple[int, str], dict] = {}
     for r in rows:
         key = show_key(r, guids)

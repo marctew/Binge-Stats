@@ -96,6 +96,7 @@ def test_geo_job_scheduled_when_ips_pending(conn):
     settings.set(conn, "plex.token", "t")
     settings.set(conn, "library.last_sync_at", 10**10)
     settings.set(conn, "users.last_sync_at", 10**10)
+    settings.set(conn, "plex.watched_last_sync_at", 10**10)
     settings.set(conn, "wrapped.last_run_at", 10**10)
     settings.set(conn, "backup.last_run_at", 10**10)
     add_play(conn, "81.2.69.160")

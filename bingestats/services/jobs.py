@@ -15,6 +15,7 @@ KINDS = {
     "tautulli_import": "Import Tautulli history",
     "library_sync": "Sync libraries",
     "user_sync": "Sync users",
+    "plex_watched_sync": "Read watched flags from Plex",
     "geo": "Look up locations",
     "rebuild_binges": "Rebuild binges",
     "wrapped": "Build Wrapped",

@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 import time
 
-from . import history
+from . import history, watched
 from .stats import current_items
 
 
@@ -269,6 +269,7 @@ def get_item(conn: sqlite3.Connection, rating_key: int) -> dict | None:
                      AS watched_items
             FROM plays p LEFT JOIN users u ON u.id = p.user_id WHERE {where}
             GROUP BY p.user_id ORDER BY last_played DESC""", params)]
+    _add_plex_flags(conn, item, rating_key, where, params)
     item["history"] = [dict(r) for r in conn.execute(
         f"""SELECT p.*, COALESCE(u.friendly_name, u.username, CAST(p.user_id AS TEXT)) AS user_name
             FROM plays p LEFT JOIN users u ON u.id = p.user_id WHERE {where}
@@ -286,3 +287,39 @@ def get_item(conn: sqlite3.Connection, rating_key: int) -> dict | None:
 def user_history(conn: sqlite3.Connection, user_id: int, tz: str, limit: int = 15):
     f = history.HistoryFilter(user_id=user_id)
     return history.list_history(conn, f, tz, limit=limit)
+
+
+def _add_plex_flags(conn: sqlite3.Connection, item: dict, rating_key: int, where: str, params: list) -> None:
+    """Fold Plex's own watched flags into "Who watched" (docs/specs/plex-watched.md): watched counts
+    become plays ∪ flags, and people who only marked it watched in Plex appear with no plays."""
+    t = item["type"]
+    if t in ("show", "season"):
+        col = "grandparent_rating_key" if t == "show" else "parent_rating_key"
+        rks = [r[0] for r in conn.execute(f"SELECT rating_key FROM media_items WHERE {col} = ? AND type = 'episode'",
+                                          (rating_key,))]
+    elif t in ("movie", "episode"):
+        rks = [rating_key]
+    else:
+        return
+    flags = watched.item_flags(conn, rks)
+    if not flags:
+        return
+    played: dict[int, set] = {}
+    for r in conn.execute(f"SELECT p.user_id, COALESCE(p.guid, CAST(p.rating_key AS TEXT)) AS g FROM plays p "
+                          f"WHERE {where} AND p.watched = 1", params):
+        played.setdefault(r["user_id"], set()).add(r["g"])
+    names = {r["id"]: r["name"] for r in conn.execute(
+        "SELECT id, COALESCE(friendly_name, username, CAST(id AS TEXT)) AS name FROM users")}
+    by_user = {w["user_id"]: w for w in item["watchers"]}
+    for uid, f in flags.items():
+        w = by_user.get(uid)
+        if w is None:
+            w = {"user_id": uid, "name": names.get(uid, str(uid)), "plays": 0, "play_s": 0, "last_played": None,
+                 "watched": 0, "watched_items": 0, "plex_only": True}
+            item["watchers"].append(w)
+        w["watched"] = 1
+        w["watched_items"] = len(played.get(uid, set()) | f["guids"])
+        if f["last_viewed"] and f["last_viewed"] > (w["last_played"] or 0):
+            w["last_played"] = f["last_viewed"]
+    item["watchers"].sort(key=lambda w: -(w["last_played"] or 0))
+

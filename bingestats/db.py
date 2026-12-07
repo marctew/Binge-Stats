@@ -439,7 +439,29 @@ CREATE TABLE api_audit (
 """)
 
 
-MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14]
+def _m15(conn: sqlite3.Connection) -> None:
+    """Plex's own watched flags, per user (docs/specs/plex-watched.md). The worker writes
+    plex_watched and the status columns of plex_user_tokens; the web process writes pasted tokens."""
+    _run_script_in_tx(conn, """
+CREATE TABLE plex_watched (
+  user_id INTEGER NOT NULL, rating_key INTEGER NOT NULL, guid TEXT, media_type TEXT NOT NULL,
+  view_count INTEGER NOT NULL, last_viewed_at INTEGER, synced_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, rating_key)
+);
+CREATE INDEX plex_watched_guid ON plex_watched (guid);
+CREATE TABLE plex_user_tokens (
+  user_id INTEGER PRIMARY KEY, token TEXT,
+  source TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto','manual')),
+  method TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','ok','needs_token','no_token','failed')),
+  error TEXT, watched_items INTEGER, checked_at INTEGER, synced_at INTEGER
+);
+ALTER TABLE users ADD COLUMN plex_uuid TEXT;
+ALTER TABLE users ADD COLUMN plex_protected INTEGER NOT NULL DEFAULT 0;
+""")
+
+
+MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15]
 LATEST = len(MIGRATIONS)
 
 

@@ -148,10 +148,13 @@ def api_history():
 
 # -- users / libraries / items ----------------------------------------------------------
 
+PRIVATE_USER_KEYS = ("share_salt", "plex_uuid", "plex_protected")   # plex.tv account details stay inside Binge
+
+
 @bp.route("/users")
 @require("read")
 def api_users():
-    return jsonify({"items": [{k: v for k, v in u.items() if k != "share_salt"}
+    return jsonify({"items": [{k: v for k, v in u.items() if k not in PRIVATE_USER_KEYS}
                               for u in libraries.list_users(_db())]})
 
 
@@ -161,7 +164,8 @@ def api_user(user_id: int):
     u = libraries.get_user(_db(), user_id)
     if u is None:
         return _err("not_found", "No such user", 404)
-    u.pop("share_salt", None)
+    for k in PRIVATE_USER_KEYS:
+        u.pop(k, None)
     return jsonify(u)
 
 

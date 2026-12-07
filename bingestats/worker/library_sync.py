@@ -138,15 +138,18 @@ def sync_users(conn: sqlite3.Connection, client: PlexClient, progress: Progress 
                 conn.execute(
                     "UPDATE users SET username = COALESCE(?, username), email = COALESCE(?, email), "
                     "thumb_url = COALESCE(?, thumb_url), is_owner = ?, is_home = ?, is_active = 1, "
-                    "friendly_name = COALESCE(friendly_name, ?) WHERE id = ?",
+                    "friendly_name = COALESCE(friendly_name, ?), plex_uuid = COALESCE(?, plex_uuid), "
+                    "plex_protected = ? WHERE id = ?",
                     (u.get("username"), u.get("email"), u.get("thumb_url"), int(bool(u.get("is_owner"))),
-                     int(bool(u.get("is_home"))), _friendly(u), uid))
+                     int(bool(u.get("is_home"))), _friendly(u), u.get("plex_uuid"), int(bool(u.get("plex_protected"))),
+                     uid))
             else:
                 conn.execute(
                     "INSERT INTO users (id, username, friendly_name, email, thumb_url, is_owner, is_home, is_active, "
-                    "share_salt, first_seen_at) VALUES (?,?,?,?,?,?,?,1,?,?)",
+                    "share_salt, first_seen_at, plex_uuid, plex_protected) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)",
                     (uid, u.get("username"), _friendly(u), u.get("email"), u.get("thumb_url"),
-                     int(bool(u.get("is_owner"))), int(bool(u.get("is_home"))), secrets.token_hex(8), now))
+                     int(bool(u.get("is_owner"))), int(bool(u.get("is_home"))), secrets.token_hex(8), now,
+                     u.get("plex_uuid"), int(bool(u.get("plex_protected")))))
                 added += 1
         merged = _merge_local_owner(conn, owner["id"]) if owner["id"] not in (None, 1) else 0
         ids = list(found)

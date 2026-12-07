@@ -287,3 +287,18 @@ Each stage of `docs/specs/api-standard.md` was deployed to LXC 406 and checked a
 - The display page on a Vital Signs Pi, and Chromium there re-connecting the events stream after a Binge restart.
 - JPEG images on the ESP32 panel's decoder, and `gray=1` on e-ink.
 - TRMNL (standard open question 1).
+
+## Plex watched flags, per user (docs/specs/plex-watched.md)
+
+**Not yet checked against live.** Built 2026-12-07 against tests only. The code is defensive on each point below, but check them and write the findings here. Run these on the Plex LXC (601) with the owner token in `$TOKEN`; none of them change anything in Plex.
+
+1. **The watched-only filter.** The sync sends `viewCount>>=0` (Plex's "greater than"). Compare the counts:
+   ```bash
+   curl -s -H 'Accept: application/json' "http://127.0.0.1:32400/library/sections/<tv id>/all?type=4&X-Plex-Container-Size=0&X-Plex-Token=$TOKEN" | jq .MediaContainer.totalSize
+   curl -s -H 'Accept: application/json' "http://127.0.0.1:32400/library/sections/<tv id>/all?type=4&viewCount%3E%3E=0&X-Plex-Container-Size=0&X-Plex-Token=$TOKEN" | jq .MediaContainer.totalSize
+   ```
+   The second should be smaller. If Plex answers 400, the sync already falls back to reading the whole library. If the counts are the same (filter ignored), it still works, because unviewed items are dropped client-side, just more slowly.
+2. **Shared users' tokens.** `curl -s "https://plex.tv/api/servers/<machineIdentifier>/shared_servers?X-Plex-Token=$TOKEN"` should be XML with `<SharedServer userID=… accessToken=…>` for each shared user. The parser expects exactly those two attributes.
+3. **Plex Home switch.** `curl -s -X POST -H 'Accept: application/json' "https://plex.tv/api/v2/home/users/<uuid>/switch?X-Plex-Token=$TOKEN" | jq 'has("authToken")'` for a managed user without a PIN. Note what a PIN-protected user returns. The sync never calls switch for users that `/api/v2/home/users` marks `protected`, and asks for a pasted token instead.
+4. **A managed user's token on the server.** Use the switched token in check 1. It should return only that user's watched items.
+5. **The first real sync.** Settings → Plex users → Sync now. Every row should be OK or say why. The owner's "Watched in Plex" count should be roughly the "watched" count Plex Web shows.

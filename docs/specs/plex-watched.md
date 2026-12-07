@@ -1,6 +1,13 @@
 # Spec: Plex watched state for every user
 
-Status: agreed in principle 2026-12-07, not built. Build after `show-lookup.md`.
+Status: **built 2026-12-07** (`worker/plex_watched.py`, `services/watched.py`, `services/plex_users.py`, Settings → Plex users, `tests/test_plex_watched.py`). The live checks are still to do: see `docs/verification.md`.
+
+Changes from the plan below, made while building:
+- **`users.plex_protected`** is stored alongside `plex_uuid`, so PIN-protected Home users go straight to "Needs token" without a failed switch call.
+- **A library the user can't see** (403/404) is skipped. Any other failure fails that user for the run and keeps their last good rows, so a blip can't wipe them.
+- **If Plex refuses the viewCount filter** (400), the sync reads the library whole. Unviewed items are always dropped client-side.
+- **Library health's "stale"** also counts a flag's last-viewed time, as well as "never watched" excluding flagged items. Flagged items still have no hours, so "GB per hour" treats them as unwatched.
+- **The web process also resets** a pasted token's `status` to `pending` when it saves or removes one.
 
 ## Why
 

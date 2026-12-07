@@ -372,7 +372,7 @@ def test_m14_upgrades_an_m13_database_and_keeps_tokens(tmp_path, monkeypatch):
     tok = api_tokens.create(c, "Old widget", "read")
     c.commit()
     monkeypatch.undo()
-    assert db.migrate(c) == db.LATEST == 14
+    assert db.migrate(c) == db.LATEST >= 14
     tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"events", "webhooks", "webhook_deliveries", "api_idempotency", "api_audit"} <= tables
     assert api_tokens.check(c, tok)["name"] == "Old widget"

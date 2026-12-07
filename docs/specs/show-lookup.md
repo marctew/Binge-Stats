@@ -1,6 +1,6 @@
 # Spec: show lookup endpoint (for Steve)
 
-Status: agreed in principle 2026-12-07, not built. Build this **before** `plex-watched.md`. That spec removes the "Known limitation" below without touching this route.
+Status: **built 2026-12-07** (`services/shows.py` `lookup`, `GET /api/v1/shows/lookup`, `tests/test_show_lookup.py`). `plex-watched.md` was built alongside it, so the "Known limitation" below no longer applies: Plex's own flags count once the watched sync has run for that person.
 
 **For:** Binge Stats. One new read-only API route and one service function. No schema change, no worker change.
 

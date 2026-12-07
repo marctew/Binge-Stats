@@ -107,7 +107,13 @@ def run_job(conn, cfg, job: dict) -> dict:
         row = conn.execute("SELECT id FROM servers ORDER BY id LIMIT 1").fetchone()
         if row is None:
             raise LookupError("Waiting for the first successful poll of Plex")
-        return sync_libraries(conn, client, row["id"], progress)
+        result = sync_libraries(conn, client, row["id"], progress)
+        if settings.get(conn, "plex.watched_sync"):
+            jobs.ensure(conn, "plex_watched_sync")    # new episodes get their guids, unmarked items clear
+        return result
+    if kind == "plex_watched_sync":
+        from .plex_watched import sync_watched
+        return sync_watched(conn, client, progress)
     if kind == "user_sync":
         return sync_users(conn, client, progress)
     raise LookupError(f"Unknown job kind {kind}")
@@ -149,6 +155,9 @@ def schedule_due(conn, now: float | None = None) -> list[int]:
         queued.append(jobs.ensure(conn, "library_sync"))
     if now - (settings.get(conn, "users.last_sync_at") or 0) >= every:
         queued.append(jobs.ensure(conn, "user_sync"))
+    if settings.get(conn, "plex.watched_sync") and now - (settings.get(conn, "plex.watched_last_sync_at") or 0) >= \
+            max(1, int(settings.get(conn, "plex.watched_sync_h"))) * 3600:
+        queued.append(jobs.ensure(conn, "plex_watched_sync"))
     # Geo: new IPs at most hourly; the database itself refreshes monthly.
     if settings.get(conn, "geo.enabled") and now - (settings.get(conn, "geo.last_run_at") or 0) >= 3600:
         from pathlib import Path
