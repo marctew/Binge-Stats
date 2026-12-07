@@ -148,10 +148,13 @@ def api_history():
 
 # -- users / libraries / items ----------------------------------------------------------
 
+PRIVATE_USER_KEYS = ("share_salt", "plex_uuid", "plex_protected")   # plex.tv account details stay inside Binge
+
+
 @bp.route("/users")
 @require("read")
 def api_users():
-    return jsonify({"items": [{k: v for k, v in u.items() if k != "share_salt"}
+    return jsonify({"items": [{k: v for k, v in u.items() if k not in PRIVATE_USER_KEYS}
                               for u in libraries.list_users(_db())]})
 
 
@@ -161,7 +164,8 @@ def api_user(user_id: int):
     u = libraries.get_user(_db(), user_id)
     if u is None:
         return _err("not_found", "No such user", 404)
-    u.pop("share_salt", None)
+    for k in PRIVATE_USER_KEYS:
+        u.pop(k, None)
     return jsonify(u)
 
 
@@ -527,6 +531,33 @@ def api_pins_widget():
     from ..services import pin_api
     uid, err = _pin_user()
     return err or jsonify(pin_api.widget(_db(), uid, pin_api.public_url(_db())))
+
+
+@bp.route("/shows/lookup")
+@require("read")
+def api_shows_lookup():
+    """One show by spoken title, for voice front ends (docs/specs/show-lookup.md). With no user,
+    no viewer block: never the owner's watch state by default."""
+    from ..services import shows
+    conn = _db()
+    q = (request.args.get("q") or "").strip()
+    if not 2 <= len(q) <= 100:
+        return _err("bad_request", "q must be 2 to 100 characters", 400)
+    user = None
+    raw_id, name = request.args.get("user_id"), request.args.get("user")
+    if raw_id not in (None, ""):
+        try:
+            user = shows.find_user(conn, user_id=int(raw_id))
+        except ValueError:
+            return _err("bad_request", "user_id must be a number", 400)
+        if user is None:
+            return _err("not_found", "No such user", 404)
+    elif name not in (None, ""):
+        user = shows.find_user(conn, name=name)
+        if user is None:
+            return _err("not_found", "No such user", 404)
+    matches = shows.lookup(conn, q, user["id"] if user else None, limit=_int_arg("limit", 5, 1, shows.LOOKUP_MAX))
+    return jsonify({"q": q, "user": user, "matches": matches})
 
 
 @bp.route("/pins/poster/<int:tvdb_id>")

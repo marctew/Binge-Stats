@@ -9,7 +9,7 @@ import time
 from collections import Counter, defaultdict
 
 from ..transcode import FILE_REASONS, REASON_LABELS
-from . import settings, stats
+from . import settings, stats, watched
 from .binges import show_guids, show_key
 
 # -- transcodes --------------------------------------------------------------------------
@@ -220,6 +220,16 @@ def _play_stats(conn: sqlite3.Connection) -> tuple[dict, dict]:
         s["plays"] += 1 if r["group_id"] is None else 0
         s["play_s"] += r["play_s"] or 0
         s["last_played"], s["last_user"] = r["started_at"], r["user_name"]
+    # Plex's own flags: watched, so not "never watched", and their time counts for "stale"; not plays or hours.
+    flags = [("movie", g, t) for g, t in watched.movies(conn).items()]
+    flags += [("episode", show_key(r, guids), r["started_at"]) for r in watched.episodes(conn)]
+    for kind, key, t in flags:
+        if not key:
+            continue
+        s = (movies if kind == "movie" else shows)[key]
+        s["flagged"] = True
+        if t and t > (s["last_played"] or 0):
+            s["last_played"] = t
     return movies, shows
 
 
@@ -242,7 +252,7 @@ def library_health(conn: sqlite3.Connection, *, library_id: int | None = None, k
                      "gb_per_hour": round(size_gb / hours, 1) if hours >= 0.05 else None})
     added = lambda r: r.get("newest_added") or r["added_at"] or 0  # noqa: E731 - a show counts from its newest episode
     stale = [r for r in rows if added(r) < cutoff and (r["last_played"] or 0) < cutoff]
-    never = [r for r in rows if added(r) < never_cutoff and not r["plays"]]
+    never = [r for r in rows if added(r) < never_cutoff and not r["plays"] and not r.get("flagged")]
     cost = [r for r in rows if r["size_bytes"]]
     by_size = lambda r: -(r["size_bytes"] or 0)  # noqa: E731
     stale.sort(key=by_size)

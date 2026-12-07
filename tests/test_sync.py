@@ -152,15 +152,18 @@ def test_schedule_due(srv, clock):
     settings.set(srv, "plex.token", "t")
     settings.set(srv, "geo.enabled", False)
     queued = jobs_runner.schedule_due(srv, now=clock.t)
-    assert len(queued) == 2
+    assert sorted(jobs.get(srv, j)["kind"] for j in queued) == ["library_sync", "plex_watched_sync", "user_sync"]
     assert jobs_runner.schedule_due(srv, now=clock.t) == queued  # not duplicated
     for _ in queued:
         j = jobs.claim_next(srv)
         jobs.finish(srv, j["id"], {})
     settings.set(srv, "library.last_sync_at", int(clock.t))
     settings.set(srv, "users.last_sync_at", int(clock.t))
+    settings.set(srv, "plex.watched_last_sync_at", int(clock.t))
     assert jobs_runner.schedule_due(srv, now=clock.t + 60) == []
-    assert len(jobs_runner.schedule_due(srv, now=clock.t + 7 * 3600)) == 2
+    assert len(jobs_runner.schedule_due(srv, now=clock.t + 7 * 3600)) == 3
+    settings.set(srv, "plex.watched_sync", False)                   # off: never scheduled
+    assert "plex_watched_sync" not in [jobs.get(srv, j)["kind"] for j in jobs_runner.schedule_due(srv, now=clock.t + 99 * 3600)]
 
 
 def test_run_job_dispatch(srv, lib_plex, monkeypatch, tmp_path):

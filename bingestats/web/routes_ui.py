@@ -404,9 +404,14 @@ def _render_settings(conn, *, new_token=None, new_token_name=None, new_webhook_s
                            backup_list=backups.list_backups(current_app.config["BS_CONFIG"].data_dir),
                            backup_keep=settings.get(conn, "backup.keep"),
                            backup_last=settings.get(conn, "backup.last_run_at"), arr_apps=arr.view(conn),
-                           tmdb=tmdb.view(conn),
+                           tmdb=tmdb.view(conn), plex_users=_plex_users_view(conn),
                            sab_categories=settings.get(conn, "sabnzbd.categories"),
                            sab_allow_moves=settings.get(conn, "sabnzbd.allow_moves"))
+
+
+def _plex_users_view(conn):
+    from ..services import plex_users
+    return plex_users.view(conn)
 
 
 @bp.route("/settings/homeassistant", methods=["POST"])
@@ -545,6 +550,44 @@ def settings_sync():
         return redirect(url_for("ui.settings_page"))
     job_id = jobs.ensure(conn, kind)
     return redirect(url_for("ui.job_page", job_id=job_id))
+
+
+@bp.route("/settings/plex-users", methods=["POST"])
+def settings_plex_users():
+    conn = _db()
+    from ..services import plex_users
+    try:
+        plex_users.save_settings(conn, request.form)
+    except (ValueError, TypeError) as e:
+        flash(str(e), "error")
+        return redirect(url_for("ui.settings_page") + "#plex-users")
+    if request.form.get("action") == "sync" and settings.get(conn, "plex.watched_sync"):
+        return redirect(url_for("ui.job_page", job_id=jobs.ensure(conn, "plex_watched_sync")))
+    flash("Saved", "ok")
+    return redirect(url_for("ui.settings_page") + "#plex-users")
+
+
+@bp.route("/settings/plex-users/<int:user_id>/token", methods=["POST"])
+def settings_plex_user_token(user_id: int):
+    conn = _db()
+    from ..services import plex_users
+    try:
+        plex_users.save_token(conn, user_id, request.form.get("token", ""))
+    except LookupError:
+        abort(404)
+    except ValueError as e:
+        flash(str(e), "error")
+        return redirect(url_for("ui.settings_page") + "#plex-users")
+    flash("Token saved. Reading their watched items now.", "ok")
+    return redirect(url_for("ui.settings_page") + "#plex-users")
+
+
+@bp.route("/settings/plex-users/<int:user_id>/token/delete", methods=["POST"])
+def settings_plex_user_token_delete(user_id: int):
+    from ..services import plex_users
+    if plex_users.remove_token(_db(), user_id):
+        flash("Pasted token removed", "ok")
+    return redirect(url_for("ui.settings_page") + "#plex-users")
 
 
 # -- jobs --------------------------------------------------------------------------

@@ -2,7 +2,6 @@
 static link carries ?v=<mtime>, and responses that set their own caching (the /img/ proxy, display pages) keep it."""
 import re
 import shutil
-from pathlib import Path
 
 import pytest
 import responses

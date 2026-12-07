@@ -59,11 +59,11 @@
           <div class="truncate text-sm font-medium">{{ w.name }}</div>
           <div class="truncate text-xs text-muted">
             {% if t == 'show' and item.episodes %}{{ w.watched_items }} of {{ item.episodes }} episodes watched{% elif t in ('show', 'season', 'artist', 'album') %}{{ w.watched_items }} watched{% else %}{{ 'Finished' if w.watched else 'Not finished' }}{% endif %}
-            · {{ w.last_played | relative }}
+            · {{ w.last_played | relative }}{% if w.plex_only %} · marked watched in Plex{% endif %}
           </div>
           {% if t == 'show' and item.episodes %}{{ progress([w.watched_items / item.episodes * 100, 100] | min, 'mt-1.5') }}{% endif %}
         </div>
-        <span class="text-xs text-muted">{{ w.play_s | duration(True) }}</span>
+        {% if not w.plex_only %}<span class="text-xs text-muted">{{ w.play_s | duration(True) }}</span>{% endif %}
       </a>
       {% endfor %}
     </div>

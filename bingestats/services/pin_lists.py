@@ -18,6 +18,7 @@ from collections import defaultdict
 
 from . import outlook as outlook_svc
 from . import pins
+from . import watched as watched_svc
 
 NEW_DAYS = 7               # "new this week" on Ready
 COLD_DAYS = 180            # Retire: not played (or, never played, pinned) this long ago
@@ -35,7 +36,8 @@ def _show_maps(conn: sqlite3.Connection) -> tuple[dict, dict]:
 
 
 def viewing(conn: sqlite3.Connection, user_id: int) -> dict[int, dict]:
-    """tvdb id -> {watched: set of episode guids finished, last: last play, plays, seconds}, from this person's plays."""
+    """tvdb id -> {watched: set of episode guids finished, last: last play, plays, seconds}, from this person's
+    plays plus Plex's watched flags (docs/specs/plex-watched.md). Flags add to `watched` and `last` only."""
     guid_to_tvdb, rk_to_tvdb = _show_maps(conn)
     out: dict[int, dict] = defaultdict(lambda: {"watched": set(), "last": 0, "plays": 0, "seconds": 0})
     for r in conn.execute("SELECT grandparent_guid, grandparent_rating_key, guid, watched, started_at, play_s, group_id "
@@ -50,6 +52,13 @@ def viewing(conn: sqlite3.Connection, user_id: int) -> dict[int, dict]:
         v["seconds"] += r["play_s"] or 0
         if r["group_id"] is None:
             v["plays"] += 1
+    for r in watched_svc.episodes(conn, user_id):      # Plex's own flags: watched, but not plays
+        tvdb = r["tvdb_id"] or guid_to_tvdb.get(r["grandparent_guid"]) or rk_to_tvdb.get(r["grandparent_rating_key"])
+        if tvdb is None or not r["guid"]:
+            continue
+        v = out[tvdb]
+        v["watched"].add(r["guid"])
+        v["last"] = max(v["last"], r["started_at"] or 0)
     return dict(out)
 
 

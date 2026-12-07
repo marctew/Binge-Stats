@@ -8,7 +8,7 @@ Self-hosted Plex monitoring and stats, a modern Tautulli replacement. Read DESIG
 - `bingestats/plex/` the only code that knows Plex's API shape. Everything else uses its dataclasses.
 - `bingestats/arr/` the only code that knows Sonarr, Radarr and SABnzbd's APIs. GET only, except `SabClient.move` (SABnzbd `mode=switch`, behind `sabnzbd.allow_moves`). Never add another write call.
 - `bingestats/tmdb/` the only code that knows TMDB's API. GET only.
-- `bingestats/worker/` the only process that writes sessions, plays, library and user data, and the API's events and webhook deliveries. The web process writes settings, rules, tokens, jobs, alert acknowledgements, viewer logins, share salts, pins, webhooks (Settings), and the API's idempotency keys and action log (`api_idempotency`, `api_audit`) only; the worker prunes those two.
+- `bingestats/worker/` the only process that writes sessions, plays, library and user data, Plex's watched flags (`plex_watched`, `plex_user_tokens` status), and the API's events and webhook deliveries. The web process writes settings, rules, tokens, jobs, alert acknowledgements, viewer logins, share salts, pins, pasted Plex user tokens, webhooks (Settings), and the API's idempotency keys and action log (`api_idempotency`, `api_audit`) only; the worker prunes those two.
 - `bingestats/services/` all business operations. UI routes and the REST API both call these; routes stay thin.
 - `docker/` Dockerfile and compose. `scripts/build-css.sh` for local CSS builds.
 
@@ -17,6 +17,7 @@ Self-hosted Plex monitoring and stats, a modern Tautulli replacement. Read DESIG
 - Plex only. SQLite only. Don't add Jellyfin/Emby or another database.
 - One admin, plus viewer logins that see only their own data (`web/routes_me.py`, gated in `web/auth.py`). Viewer access is an allow-list: any new page is admin-only unless it's added to the `me` blueprint and scoped to `session["viewer"]`.
 - Ingest is polling `/status/sessions`; the websocket only nudges a poll. No Plex webhooks.
+- Plex's own watched flags are read per user into `plex_watched` (`docs/specs/plex-watched.md`) and only answer "has this person watched it", through `services/watched.py`. They are never plays: watch time, history, binges, stats and Wrapped don't see them. Nothing is ever written to Plex.
 - The Plex token never reaches the browser: images go through `/img/` (the UI) and `/api/v1/images/` (API readers and display pages).
 - All timestamps are UTC epoch seconds; display in the `ui.timezone` setting.
 - Long work runs as a row in `jobs`, picked up by the worker. Never do it in a request.

@@ -27,6 +27,9 @@ DEFAULTS: dict[str, Any] = {
     "library.stale_months": 12,
     "library.last_sync_at": 0,
     "library.recent_check_min": 10,
+    "plex.watched_sync": True,       # read each user's watched flags from Plex (docs/specs/plex-watched.md)
+    "plex.watched_sync_h": 6,
+    "plex.watched_last_sync_at": 0,
     "library.last_recent_check_at": 0,
     "notify.digest_wait_min": 10,
     "users.last_sync_at": 0,
@@ -85,6 +88,7 @@ BOUNDS: dict[str, tuple[int, int]] = {
     "ingest.watched_pct.track": (1, 100),
     "ingest.group_resume_h": (0, 168),
     "library.sync_h": (1, 168),
+    "plex.watched_sync_h": (1, 168),
     "library.recent_check_min": (2, 120),
     "notify.digest_wait_min": (0, 240),
     "mqtt.port": (1, 65535),

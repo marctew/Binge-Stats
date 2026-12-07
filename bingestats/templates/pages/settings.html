@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros/ui.html" import page_header %}
+{% from "macros/ui.html" import page_header, avatar, confirm_button %}
 {% from "macros/icons.html" import icon %}
 {% block title %}Settings · Binge Stats{% endblock %}
 {% block content %}
@@ -47,6 +47,78 @@
       {% endfor %}
     </ul>
     {% else %}<p class="mt-3 text-sm text-muted">Nothing yet.</p>{% endif %}
+  </section>
+
+  <section id="plex-users" class="card p-5 lg:col-span-3">
+    {% set pu = plex_users %}
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="flex items-center gap-2 font-semibold">{{ icon('plex', 'h-4 w-4 text-[#e5a00d]') }} Plex users</h2>
+        <p class="mt-1 max-w-3xl text-sm text-muted">Reads each person's watched flags from Plex, so anything they marked
+          watched in Plex, or watched before Binge Stats was recording, counts towards completion, pins and library health.
+          It never counts as a play, and nothing is written back to Plex. Binge finds most people's tokens itself; paste one
+          only where it says <em>Needs token</em> or <em>No token</em>.</p>
+      </div>
+      <span class="{{ 'badge-success' if pu.enabled else 'badge-muted' }}">{{ 'On' if pu.enabled else 'Off' }}</span>
+    </div>
+    <form method="post" action="{{ url_for('ui.settings_plex_users') }}" class="mt-5 flex flex-wrap items-end gap-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="plex.watched_sync" class="rounded" {{ 'checked' if pu.enabled }}> Read watched flags from Plex</label>
+      <div><label class="label" for="pw_every">Every (hours)</label>
+        <input id="pw_every" name="plex.watched_sync_h" type="number" min="1" max="168" value="{{ pu.every_h }}" class="input w-28"></div>
+      <div class="flex gap-2">
+        <button class="btn-primary">Save</button>
+        {% if pu.enabled %}<button name="action" value="sync" class="btn-ghost">{{ icon('refresh', 'h-4 w-4') }} Sync now</button>{% endif %}
+      </div>
+      <p class="text-xs text-muted sm:ml-auto">Last read {{ pu.last_sync_at | relative if pu.last_sync_at else 'never' }}{% if pu.job and pu.job.status in ('queued', 'running') %} · <a class="underline" href="{{ url_for('ui.job_page', job_id=pu.job.id) }}">reading now</a>{% endif %}</p>
+    </form>
+    {% if pu.users %}
+    <div class="mt-5 overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="text-left text-xs uppercase tracking-wide text-faint">
+          <tr><th class="py-2 pr-4 font-medium">User</th><th class="py-2 pr-4 font-medium">Token</th>
+            <th class="py-2 pr-4 font-medium">Status</th><th class="py-2 pr-4 text-right font-medium">Watched in Plex</th>
+            <th class="py-2 pr-4 font-medium">Last read</th><th class="py-2"></th></tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+        {% for u in pu.users %}
+          <tr x-data="{ paste: false }" class="align-top">
+            <td class="py-3 pr-4"><div class="flex items-center gap-3">{{ avatar(u.user_id, u.name, 'h-8 w-8') }}
+              <div class="min-w-0"><div class="truncate font-medium">{{ u.name }}</div>
+                <div class="truncate text-xs text-muted">{{ u.username or '' }}{% if u.is_owner %} · owner{% elif u.is_home %} · Plex Home{% endif %}</div></div></div></td>
+            <td class="py-3 pr-4">{{ u.method_label }}{% if u.has_token %} <span class="font-mono text-xs text-muted">••••{{ u.last4 }}</span>{% endif %}</td>
+            <td class="py-3 pr-4"><span title="{{ u.error or '' }}" class="{{ {'ok': 'badge-success', 'needs_token': 'badge-warning', 'no_token': 'badge-warning', 'failed': 'badge-danger'}.get(u.status, 'badge-muted') }}">{{ u.status_label }}</span>
+              {% if u.error and u.status != 'ok' %}<div class="mt-1 max-w-xs text-xs text-muted">{{ u.error }}</div>{% endif %}</td>
+            <td class="py-3 pr-4 text-right tabular-nums">{{ '{:,}'.format(u.watched_items) if u.watched_items is not none else '–' }}</td>
+            <td class="py-3 pr-4 text-xs text-muted">{{ u.synced_at | relative if u.synced_at else '–' }}</td>
+            <td class="py-3 text-right whitespace-nowrap">
+              {% if not u.is_owner %}<button type="button" class="btn-ghost" @click="paste = !paste" :aria-expanded="paste">{{ 'Replace token' if u.has_token else 'Paste token' }}</button>{% endif %}
+              {% if u.has_token %}
+              <form method="post" action="{{ url_for('ui.settings_plex_user_token_delete', user_id=u.user_id) }}" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {{ confirm_button('Remove', 'Forget this pasted token? Binge goes back to finding one automatically.', 'Remove') }}
+              </form>{% endif %}
+            </td>
+          </tr>
+          {% if not u.is_owner %}
+          <tr x-show="paste" x-cloak><td colspan="6" class="pb-4">
+            <form method="post" action="{{ url_for('ui.settings_plex_user_token', user_id=u.user_id) }}" class="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface-2/30 p-4">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="min-w-[16rem] flex-1"><label class="label" for="tok_{{ u.user_id }}">{{ u.name }}'s Plex token</label>
+                <input id="tok_{{ u.user_id }}" name="token" type="password" class="input font-mono text-xs" autocomplete="off" required placeholder="Paste their X-Plex-Token"></div>
+              <button class="btn-primary">Check and save</button>
+              <p class="w-full text-xs text-muted">Sign in to Plex Web as {{ u.name }}, open any film or episode, choose ⋯ → Get Info → View XML,
+                and copy the <code>X-Plex-Token</code> value from the address bar
+                (<a class="underline" href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener noreferrer">Plex's guide</a>).
+                Binge checks with plex.tv that it's {{ u.name }}'s token before saving it, and never shows it again.</p>
+            </form>
+          </td></tr>
+          {% endif %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="mt-5 text-sm text-muted">No users yet. Sync users first.</p>{% endif %}
   </section>
 
   <section id="homeassistant" class="card p-5 lg:col-span-3" x-data="{ on: {{ 'true' if ha['mqtt.enabled'] else 'false' }} }">

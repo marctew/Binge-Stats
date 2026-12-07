@@ -14,7 +14,9 @@ PRODUCT = "Binge Stats"
 
 
 class PlexError(Exception):
-    pass
+    def __init__(self, message: str = "", status: int | None = None):
+        super().__init__(message)
+        self.status = status          # the HTTP status, when Plex answered with one
 
 
 class PlexAuthError(PlexError):
@@ -61,7 +63,7 @@ class PlexClient:
             if r.status_code == 401:
                 raise PlexAuthError("Plex rejected the token (401)")
             if r.status_code >= 400:
-                raise PlexError(f"{path}: HTTP {r.status_code}")
+                raise PlexError(f"{path}: HTTP {r.status_code}", r.status_code)
             if raw:
                 return r
             if not r.content:
@@ -104,6 +106,20 @@ class PlexClient:
             "includeGuids": 1,   # without it these rows would have no tvdb/tmdb/imdb ids
         })
 
+    def section_watched(self, section_id: int, plex_type: int, start: int, size: int, filtered: bool = True) -> dict:
+        """One page of the items in a library this token's user has watched (viewCount > 0), with
+        viewCount and lastViewedAt. Watched state is per token: the owner's token gives the owner's.
+        filtered=False reads every item, for a Plex that refuses the viewCount filter."""
+        params = {"type": plex_type, "X-Plex-Container-Start": start, "X-Plex-Container-Size": size,
+                  "excludeElements": self.LEAN + ",Media,Field"}
+        if filtered:
+            params["viewCount>>"] = 0          # Plex's "greater than": viewCount>>=0
+        return self._request(f"/library/sections/{int(section_id)}/all", params, timeout=60)
+
+    def as_user(self, token: str) -> "PlexClient":
+        """The same server, read as someone else (their watched flags)."""
+        return PlexClient(self.url, token, self.client_id, self.verify, self.timeout, session=self.http)
+
     # -- plex.tv (account-level, uses the same token) --------------------------
 
     def plextv(self, path: str, accept: str = "application/json"):
@@ -116,8 +132,25 @@ class PlexClient:
         if r.status_code == 401:
             raise PlexAuthError("plex.tv rejected the token (401)")
         if r.status_code >= 400:
-            raise PlexError(f"plex.tv{path}: HTTP {r.status_code}")
+            raise PlexError(f"plex.tv{path}: HTTP {r.status_code}", r.status_code)
         return r.json() if accept == "application/json" else r.text
+
+    def home_switch(self, uuid: str) -> str | None:
+        """A Plex Home user's token, from plex.tv's switch-user call (a POST, but it changes
+        nothing in Plex: it only hands back that user's token). None if plex.tv gives none."""
+        path = f"/api/v2/home/users/{uuid}/switch"
+        try:
+            r = self.http.post(f"https://plex.tv{path}", headers=plex_headers(self.client_id, self.token), timeout=15)
+        except requests.RequestException as e:
+            raise PlexError(f"plex.tv switch user: {e.__class__.__name__}") from e
+        if r.status_code == 401:
+            raise PlexAuthError("plex.tv rejected the token (401)")
+        if r.status_code >= 400:
+            raise PlexError(f"plex.tv switch user: HTTP {r.status_code}", r.status_code)
+        try:
+            return (r.json() or {}).get("authToken") or None
+        except ValueError as e:
+            raise PlexError("plex.tv switch user: response was not JSON") from e
 
     def terminate(self, session_id: str, reason: str) -> None:
         self._request("/status/sessions/terminate",

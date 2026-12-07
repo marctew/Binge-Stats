@@ -194,6 +194,32 @@ Ranges: the `stats`, `insights` and `users/{id}/stats` routes take `range` (`7d`
 | GET | `/insights/binges?range&user_id&limit`, `/insights/playback?range&limit` | Binges; playback quality | read |
 | GET | `/insights/downloads`, `/insights/downloads/series?days`, `/insights/arr?limit` | SABnzbd totals and chart; Sonarr and Radarr summaries | read |
 
+## Show lookup
+
+`GET /api/v1/shows/lookup?q=<title>&user=<username>` (or `&user_id=<id>`), read token. Any show in Plex or Sonarr, pinned or not, by a spoken title: what's airing and, for one person, where they've got to. Built for voice front ends (Steve). Spec: `docs/specs/show-lookup.md`.
+
+- **`q`**: 2 to 100 characters, else `400 bad_request`. Matching ignores case, spaces, punctuation and a leading "the", and reads `&` as "and", so "mob land" finds "MobLand" and "law and order" finds "Law & Order". Exact matches come first, then starts-with, then contains; ties go to what this person played most recently. No fuzzy matching. Nothing found is `{"matches": []}`.
+- **`user`** is matched against usernames, then friendly names, case ignored. An unknown user is a `404`. **No user means no `viewer` block**, never the owner's: a caller that doesn't know who's asking gets nobody's watch state.
+- **`limit`**: 5 by default, at most 10.
+- Shows that Plex hasn't matched to a TVDB id can't be found.
+
+```json
+{"q": "mobland", "user": {"id": 5342218, "username": "mltew", "friendly_name": "Marc"},
+ "matches": [{"tvdb_id": 449151, "title": "MobLand", "year": 2025, "in_plex": true, "in_sonarr": true,
+   "status": "continuing", "outlook": "airing", "outlook_label": "Airing", "aired_not_in_plex": 0,
+   "next_airing": {"code": "S02E06", "title": "...", "air_at": 1765738800, "air_local": "2026-12-14T21:00:00+00:00", "has_file": false},
+   "last_aired": {"code": "S02E05", "title": "...", "air_at": 1765134000, "air_local": "2026-12-07T21:00:00+00:00", "has_file": true, "in_plex": true},
+   "viewer": {"started": true, "watched": 12, "in_plex": 14, "unwatched": 2,
+              "next_up": {"code": "S02E04", "title": "..."}, "last_played_at": 1764961200}}]}
+```
+
+- **`next_airing`**: the next episode from Sonarr (specials left out). Unpinned shows only have Sonarr's episodes from 7 days back to 60 ahead, so beyond that it's just the date (Sonarr's, else TMDB's) with `code` and `title` `null`. `null` if nothing is known.
+- **`last_aired`**: the latest aired episode, falling back to Sonarr's last airing date the same way.
+- **`outlook`**: as on the calendar; `null` with no Sonarr or TMDB data.
+- **`aired_not_in_plex`**: monitored episodes that have aired and aren't in Plex. Only counts inside the 7-day calendar window for unpinned shows, so read a positive number as "something's missing", not zero as "nothing is".
+- **`viewer.unwatched`**: episodes in Plex after the furthest one watched (earlier gaps don't count, as on Ready). Before someone has started a show it equals `in_plex`, so check `started`. A show not in Plex gives zeros.
+- **Watched** is plays Binge recorded, plus Plex's own watched flags once the Plex watched sync has run for that person (Settings → Plex users).
+
 ## Pins
 
 Everything here is under `/api/v1/pins`, JSON only.

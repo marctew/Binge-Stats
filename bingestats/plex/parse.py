@@ -399,7 +399,8 @@ def parse_home_users(home_json: dict) -> list[dict]:
             continue
         out.append({"id": uid, "username": _s(u.get("username")) or _s(u.get("title")),
                     "friendly_name": _s(u.get("friendlyName")), "email": _s(u.get("email")),
-                    "thumb_url": _s(u.get("thumb")), "is_owner": bool(u.get("admin")), "is_home": True})
+                    "thumb_url": _s(u.get("thumb")), "is_owner": bool(u.get("admin")), "is_home": True,
+                    "plex_uuid": _s(u.get("uuid")), "plex_protected": bool(u.get("protected"))})
     return out
 
 
@@ -415,3 +416,30 @@ def parse_shared_users(xml_text: str) -> list[dict]:
         out.append({"id": uid, "username": u.get("username") or u.get("title"), "email": u.get("email") or None,
                     "thumb_url": u.get("thumb") or None, "is_owner": False, "is_home": u.get("home") == "1"})
     return out
+
+
+def parse_shared_servers(xml_text: str) -> dict[int, str]:
+    """plex.tv/api/servers/{machine}/shared_servers (XML): Plex user id -> that user's access token
+    for this server. Only the owner's token can read it."""
+    import xml.etree.ElementTree as ET
+    out = {}
+    for s in ET.fromstring(xml_text).iter("SharedServer"):
+        uid, token = _int(s.get("userID")), s.get("accessToken")
+        if uid is not None and token:
+            out[uid] = token
+    return out
+
+
+def parse_watched_page(page_json: dict) -> tuple[list[dict], int]:
+    """Watched items on one page of /library/sections/{id}/all: rating key, type, guid, view count and
+    when last viewed. Anything with no views is dropped here too, in case Plex ignored the filter."""
+    mc = page_json.get("MediaContainer") or {}
+    total = _int(mc.get("totalSize")) or _int(mc.get("size")) or 0
+    out = []
+    for m in mc.get("Metadata") or []:
+        rk, views = _int(m.get("ratingKey")), _int(m.get("viewCount")) or 0
+        if rk is None or views <= 0:
+            continue
+        out.append({"rating_key": rk, "type": m.get("type") or "unknown", "guid": _s(m.get("guid")),
+                    "view_count": views, "last_viewed_at": _int(m.get("lastViewedAt"))})
+    return out, total

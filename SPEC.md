@@ -85,6 +85,8 @@ trusted_proxies = []         # IPs/CIDRs allowed to set X-Forwarded-* and the au
 | `binge.min_episodes` | `3` | |
 | `abandoned.days` | `60` | |
 | `library.sync_h` | `6` | |
+| `plex.watched_sync` | `true` | read each user's watched flags from Plex (`docs/specs/plex-watched.md`) |
+| `plex.watched_sync_h` | `6` | |
 | `library.stale_months` | `12` | "nobody watched in N months" |
 | `geo.enabled` | `true` | |
 | `ui.timezone` | `Europe/London` | |
