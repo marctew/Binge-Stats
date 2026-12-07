@@ -220,6 +220,28 @@ Ranges: the `stats`, `insights` and `users/{id}/stats` routes take `range` (`7d`
 - **`viewer.unwatched`**: episodes in Plex after the furthest one watched (earlier gaps don't count, as on Ready). Before someone has started a show it equals `in_plex`, so check `started`. A show not in Plex gives zeros.
 - **Watched** is plays Binge recorded, plus Plex's own watched flags once the Plex watched sync has run for that person (Settings → Plex users).
 
+## Film lookup
+
+`GET /api/v1/films/lookup?q=<title>&user=<username>` (or `&user_id=<id>`), read token. "Have I seen Heat?": films in Plex, plus films that were played and have since left Plex, by a spoken title. Spec: `docs/specs/film-lookup.md`.
+
+- **`q`, `user`, `limit`** and the errors work exactly as for the show lookup. **No user means no `viewer` block**, never the owner's.
+- **Matching** is the same as the show lookup. Where "the" is the only difference, the title as said wins, so "the heat" puts *The Heat* above *Heat*. Then films still in Plex come before ones that are gone, then what this person played most recently.
+- **One film per Plex guid**, so a 4K copy in another library isn't a second match. `libraries` lists where it is.
+
+```json
+{"q": "heat", "user": {"id": 5342218, "username": "mltew", "friendly_name": "Marc"},
+ "matches": [{"title": "Heat", "year": 1995, "in_plex": true, "rating_key": 1234, "libraries": ["Films", "Films 4K"],
+   "viewer": {"watched": true, "times_watched": 2, "last_watched_at": 1793880000, "marked_in_plex": false,
+              "in_progress": true, "progress_pct": 40, "last_played_at": 1794500000}}]}
+```
+
+- **`watched`**: a play that crossed the watched threshold, or Plex's own watched flag for this person.
+- **`times_watched`**: the higher of finished plays and Plex's view count. Plex's count already includes plays Binge saw.
+- **`last_watched_at`**: the latest finish, or Plex's last-viewed time, whichever is later. `null` if never.
+- **`marked_in_plex`**: Plex has it as watched for this person.
+- **`in_progress`** and **`progress_pct`**: their latest play is unfinished, started after their last finish, and got past 0 %. So "you're 40 % into a rewatch".
+- **`in_plex: false`**: Plex no longer has the film, but someone played it. `rating_key` is then `null`.
+
 ## Pins
 
 Everything here is under `/api/v1/pins`, JSON only.

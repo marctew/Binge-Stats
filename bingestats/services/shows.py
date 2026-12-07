@@ -221,6 +221,11 @@ def normalise(title: str | None) -> str:
     return _NON_ALNUM.sub("", t)
 
 
+def literal(title: str | None) -> str:
+    """Like normalise() but keeps a leading "the": breaks the tie between "Heat" and "The Heat"."""
+    return _NON_ALNUM.sub("", (title or "").lower().replace("&", " and "))
+
+
 def find_user(conn: sqlite3.Connection, *, user_id: int | None = None, name: str | None = None) -> dict | None:
     """A user by id, or by username then friendly name (case ignored). Never falls back to the owner."""
     cols = "id, username, friendly_name"
@@ -263,7 +268,9 @@ def lookup(conn: sqlite3.Connection, q: str, user_id: int | None, now: float | N
     if not ranked:
         return []
     seen = pin_lists.viewing(conn, user_id) if user_id is not None else {}
-    ranked.sort(key=lambda rs: (rs[0], -seen.get(rs[1]["tvdb_id"], {}).get("last", 0), (rs[1]["title"] or "").lower()))
+    said = literal(q)
+    ranked.sort(key=lambda rs: (rs[0], literal(rs[1]["title"]) != said, -seen.get(rs[1]["tvdb_id"], {}).get("last", 0),
+                                (rs[1]["title"] or "").lower()))
     shows = [s for _, s in ranked[:limit]]
     ids = [s["tvdb_id"] for s in shows]
 
