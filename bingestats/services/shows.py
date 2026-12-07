@@ -13,6 +13,7 @@ batch id, so the last one can be undone.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -203,3 +204,126 @@ def undo_last(conn: sqlite3.Connection, user_id: int) -> int:
     if lb is None:
         return 0
     return conn.execute("DELETE FROM pins WHERE user_id = ? AND batch = ?", (user_id, lb["batch"])).rowcount
+
+
+# -- lookup by spoken title (/api/v1/shows/lookup, docs/specs/show-lookup.md) ---------------------
+
+LOOKUP_MAX = 10
+_NON_ALNUM = re.compile(r"[^a-z0-9]")
+
+
+def normalise(title: str | None) -> str:
+    """For comparing a spoken title with a real one: lowercase, & is "and", a leading "the" goes,
+    then only letters and digits. "mob land" and "MobLand" both become "mobland"."""
+    t = (title or "").lower().replace("&", " and ").strip()
+    if t.startswith("the "):
+        t = t[4:]
+    return _NON_ALNUM.sub("", t)
+
+
+def find_user(conn: sqlite3.Connection, *, user_id: int | None = None, name: str | None = None) -> dict | None:
+    """A user by id, or by username then friendly name (case ignored). Never falls back to the owner."""
+    cols = "id, username, friendly_name"
+    if user_id is not None:
+        row = conn.execute(f"SELECT {cols} FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+    name = (name or "").strip()
+    if not name:
+        return None
+    for col in ("username", "friendly_name"):
+        row = conn.execute(f"SELECT {cols} FROM users WHERE {col} = ? COLLATE NOCASE ORDER BY is_active DESC, id LIMIT 1",
+                           (name,)).fetchone()
+        if row:
+            return dict(row)
+    return None
+
+
+def _ep_code(season, episode) -> str | None:
+    return f"S{int(season):02d}E{int(episode):02d}" if season is not None and episode is not None else None
+
+
+def lookup(conn: sqlite3.Connection, q: str, user_id: int | None, now: float | None = None,
+           limit: int = 5) -> list[dict]:
+    """Shows in Plex or Sonarr whose title matches q, best first, with what's airing and, for a
+    user, where they've got to. With no user there's no viewer block (never the owner's)."""
+    from . import pin_api, pin_lists
+    now = int(now or time.time())
+    limit = max(1, min(int(limit or 5), LOOKUP_MAX))
+    want = normalise(q)
+    if not want:
+        return []
+    ranked = []
+    for s in pins._shows(conn).values():
+        have = normalise(s.get("title"))
+        if not have:
+            continue
+        rank = 0 if have == want else 1 if have.startswith(want) else 2 if want in have else None
+        if rank is not None:
+            ranked.append((rank, s))
+    if not ranked:
+        return []
+    seen = pin_lists.viewing(conn, user_id) if user_id is not None else {}
+    ranked.sort(key=lambda rs: (rs[0], -seen.get(rs[1]["tvdb_id"], {}).get("last", 0), (rs[1]["title"] or "").lower()))
+    shows = [s for _, s in ranked[:limit]]
+    ids = [s["tvdb_id"] for s in shows]
+
+    outlooks = outlook_svc.for_shows(conn, ids, now)
+    in_plex = pins._in_plex(conn, ids)
+    progress = pin_lists.progress(conn, user_id, ids) if user_id is not None else {}
+    series = {s["series_id"]: s["tvdb_id"] for s in shows if s.get("series_id") is not None}
+    eps: dict[int, list] = {t: [] for t in ids}
+    if series:
+        for r in conn.execute(
+                "SELECT series_id, season, episode, title, air_at, has_file, monitored FROM sonarr_episodes "
+                f"WHERE season > 0 AND air_at IS NOT NULL AND series_id IN ({','.join('?' * len(series))}) "
+                "ORDER BY air_at, season, episode", list(series)):
+            eps[series[r["series_id"]]].append(r)
+
+    out = []
+    for s in shows:
+        tvdb = s["tvdb_id"]
+        rows = eps[tvdb]
+        future = [r for r in rows if r["air_at"] > now]
+        past = [r for r in rows if r["air_at"] <= now]
+        o = outlooks.get(tvdb)
+        if future:
+            r = future[0]
+            next_airing = {"code": _ep_code(r["season"], r["episode"]), "title": r["title"], "air_at": r["air_at"],
+                           "air_local": pin_api._local(conn, r["air_at"]), "has_file": bool(r["has_file"])}
+        elif o and o.get("next_at"):
+            next_airing = {"code": None, "title": None, "air_at": o["next_at"],
+                           "air_local": pin_api._local(conn, o["next_at"]), "has_file": None}
+        else:
+            next_airing = None
+        if past:
+            r = past[-1]
+            last_aired = {"code": _ep_code(r["season"], r["episode"]), "title": r["title"], "air_at": r["air_at"],
+                          "air_local": pin_api._local(conn, r["air_at"]), "has_file": bool(r["has_file"]),
+                          "in_plex": (tvdb, r["season"], r["episode"]) in in_plex}
+        elif s.get("previous_airing") and s["previous_airing"] <= now:
+            last_aired = {"code": None, "title": None, "air_at": s["previous_airing"],
+                          "air_local": pin_api._local(conn, s["previous_airing"]), "has_file": None, "in_plex": None}
+        else:
+            last_aired = None
+        viewer = None
+        if user_id is not None:
+            p = progress.get(tvdb)
+            if p:
+                nxt = p["waiting"][0] if p["waiting"] else None
+                viewer = {"started": p["started"], "watched": p["finished"], "in_plex": p["total"],
+                          "unwatched": len(p["waiting"]),
+                          "next_up": {"code": _ep_code(nxt["season_index"], nxt["episode_index"]),
+                                      "title": nxt["title"]} if nxt else None,
+                          "last_played_at": p["last"] or None}
+            else:
+                viewer = {"started": False, "watched": 0, "in_plex": 0, "unwatched": 0, "next_up": None,
+                          "last_played_at": None}
+        out.append({
+            "tvdb_id": tvdb, "title": s.get("title"), "year": s.get("year"),
+            "in_plex": s.get("rating_key") is not None, "in_sonarr": s.get("series_id") is not None,
+            "status": s.get("status"), "next_airing": next_airing, "last_aired": last_aired,
+            "outlook": o["outlook"] if o else None, "outlook_label": o["label"] if o else None,
+            "aired_not_in_plex": sum(1 for r in past if r["monitored"] and (tvdb, r["season"], r["episode"]) not in in_plex),
+            "viewer": viewer,
+        })
+    return out
