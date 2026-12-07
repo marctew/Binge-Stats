@@ -423,7 +423,7 @@ From Binge Stats (its dashboard's "Airing this week" row). A row that scrolls si
 
 ## 9. Glyphs
 
-There are 73 glyphs in `glyphs/`. Binge Stats' set is the core; the rest were added for other apps in the same hand.
+There are 81 glyphs in `glyphs/`. Binge Stats' set is the core; the rest were added for other apps in the same hand.
 
 ### 9.1 Drawing rules: every glyph, no exceptions
 
@@ -455,7 +455,8 @@ There are 73 glyphs in `glyphs/`. Binge Stats' set is the core; the rest were ad
 | Group | Glyphs |
 |---|---|
 | Navigation | `home` `grid` `activity` `history` `chart` `bulb` `users` `user` `stack` `bell` `settings` `menu` `more` `logout` |
-| Actions | `plus` `pencil` `trash` `x` `check` `search` `filter` `refresh` `upload` `download` `send` `copy` `link` `external` `eye` `lock` `power` `grip` `to-top` `to-bottom` `star` `tag` |
+| Actions | `plus` `pencil` `trash` `x` `check` `search` `filter` `refresh` `upload` `download` `send` `copy` `link` `external` `eye` `lock` `power` `grip` `to-top` `to-bottom` `star` `tag` `undo` |
+| Files and views | `folder` `file` `file-text` `archive` `move` `list` `cube` (a 3D model) |
 | Direction | `chevron-up` `chevron-down` `chevron-left` `chevron-right` |
 | Status | `info` `alert` `check-circle` `bolt` `buffer` `clock` `calendar` |
 | Media and playback | `play` `pause` `stop` `tv` `film` `image` `music` |
@@ -489,6 +490,9 @@ Use the same glyph for the same idea in every app:
 | Reorder by dragging | `grip` | Send to top / bottom | `to-top` / `to-bottom` |
 | A map view | `map` | A planned or saved route | `route` |
 | A place or position | `pin` | Dogs / pets | `paw` |
+| Undo the last change | `undo` | Move to another folder | `move` |
+| A folder / a file | `folder` / `file` | A text document / an archive (zip) | `file-text` / `archive` |
+| List view (beside `grid` for grid view) | `list` | A 3D model (3MF, STL) | `cube` |
 
 ### 9.5 Adding a glyph
 

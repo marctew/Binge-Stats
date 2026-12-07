@@ -107,7 +107,7 @@ New apps use one name for the folder, service and env file. Older apps keep the 
 - **A version and an About page** (`DESIGN-SPEC.md` 7.15): `__version__` in the package, passed to `init_design(..., version=__version__)`, the shared sidebar footer (Sign out, theme switch, `v1.0.0 · sha · About`) and `/about`.
 - **JSON APIs:** actions are `POST` with a JSON body, answering JSON. Errors are `{"error": "…"}` with a 4xx status, written for a person to read. These are the app's own page APIs. What other things read (displays, Docket, Home Assistant) is the public `/api/v1/` in **`API-STANDARD.md`**.
 - **Feedback:** toasts (`toast.js`) for results, inline confirm popovers (`DESIGN-SPEC.md` 7.10) for anything destructive. Never `alert()` or `window.confirm()`.
-- **Behind a proxy:** `ProxyFix(app.wsgi_app, x_proto=1, x_host=1)`, so links are right through h2s or Tailscale.
+- **Behind a proxy:** `ProxyFix(app.wsgi_app, x_for=0, x_proto=1, x_host=1)`, so links are right through h2s or Tailscale. Always write `x_for=0`: ProxyFix defaults to `x_for=1`, which makes `request.remote_addr` whatever `X-Forwarded-For` the client sends, so anyone could dodge the login lockout or pass the home-network check on `/setup` (section 9); nothing in front of our apps sets that header reliably.
 - **Caching:** pages are `no-store`, static files `no-cache`, and every static link carries `?v=` (section 12). On the Cloudflare tunnel, the app's hostname also needs the zone rules in section 13.
 
 ## 5. Git
