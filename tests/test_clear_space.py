@@ -607,6 +607,15 @@ def test_ticks_are_remembered_across_re_renders(web, app, app_conn):
     assert 'name="was_1" value="1"' in body and 'name="set_1" value=""' in body
 
 
+def test_each_row_links_to_the_show_in_plex(web, app_conn):
+    machine = app_conn.execute("SELECT machine_id FROM servers ORDER BY id LIMIT 1").fetchone()[0]
+    body = web.post("/insights/library-health/find-space", _space_form(web)).data.decode()
+    assert f"https://app.plex.tv/desktop/#!/server/{machine}/details?key=%2Flibrary%2Fmetadata%2F1" in body
+    assert 'aria-label="Open Twenty Four in Plex"' in body
+    app_conn.execute("UPDATE servers SET machine_id = NULL")
+    assert "app.plex.tv" not in web.post("/insights/library-health/find-space", _space_form(web)).data.decode()
+
+
 def test_unticked_rows_are_not_deleted(web, app_conn):
     form = _space_form(web, shown=["1"], then_1="not_wanted", sig_1="x")
     r = web.post("/insights/library-health/find-space/delete", form)
