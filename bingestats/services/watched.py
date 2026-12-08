@@ -22,7 +22,7 @@ def enabled(conn: sqlite3.Connection) -> bool:
 def episodes(conn: sqlite3.Connection, user_id: int | None = None) -> list[sqlite3.Row]:
     """Flagged episodes, shaped like the `plays` columns the completion and pins code reads:
     user_id, guid, started_at (when Plex last saw it watched), grandparent_guid,
-    grandparent_rating_key, plus the show's tvdb_id."""
+    grandparent_rating_key, plus the show's tvdb_id and the episode's rating_key and season_index."""
     if not enabled(conn):
         return []
     where, params = ["w.media_type = 'episode'"], []
@@ -31,7 +31,8 @@ def episodes(conn: sqlite3.Connection, user_id: int | None = None) -> list[sqlit
         params.append(user_id)
     return conn.execute(
         "SELECT w.user_id, COALESCE(e.guid, w.guid) AS guid, COALESCE(w.last_viewed_at, 0) AS started_at, "
-        "s.guid AS grandparent_guid, e.grandparent_rating_key, s.title AS grandparent_title, s.tvdb_id "
+        "s.guid AS grandparent_guid, e.grandparent_rating_key, s.title AS grandparent_title, s.tvdb_id, "
+        "w.rating_key, e.season_index "
         "FROM plex_watched w JOIN media_items e ON e.rating_key = w.rating_key "
         "LEFT JOIN media_items s ON s.rating_key = e.grandparent_rating_key "
         f"WHERE {' AND '.join(where)}", params).fetchall()

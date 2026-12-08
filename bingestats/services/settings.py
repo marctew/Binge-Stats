@@ -25,6 +25,8 @@ DEFAULTS: dict[str, Any] = {
     "abandoned.days": 60,
     "library.sync_h": 6,
     "library.stale_months": 12,
+    "library.barely_share": 0.15,    # Barely watched: under this share of a show's size watched in the window
+    "library.barely_min_gb": 100,    # ... and at least this big
     "library.last_sync_at": 0,
     "library.recent_check_min": 10,
     "plex.watched_sync": True,       # read each user's watched flags from Plex (docs/specs/plex-watched.md)
@@ -57,6 +59,11 @@ DEFAULTS: dict[str, Any] = {
     "sabnzbd.categories": "",      # which to show on Downloads: "" = Sonarr's and Radarr's, "*" = all, or "tv, movies"
     "sabnzbd.allow_moves": False,  # drag jobs in SABnzbd's queue from Downloads (the one write to SABnzbd)
     "sabnzbd.moved_at": 0.0,       # set by the web process after a move; the download watcher rereads the queue
+    "boxoffice.url": "",             # Box Office: Requested by (read) and deleting from Find space (write token)
+    "boxoffice.token": "",
+    "boxoffice.user_map": {},        # Box Office name -> Binge user id (or null: nobody)
+    "boxoffice.last_sync_at": 0,
+    "boxoffice.status": {},          # written by the worker: {"ok", "error", "at", "requests"}
     "arr.sync_h": 3,
     "arr.last_sync_at": 0,
     "tmdb.api_key": "",              # TMDB API key or read access token, for the season outlook
@@ -76,7 +83,8 @@ DEFAULTS: dict[str, Any] = {
 
 # Keys never shown back in the UI or logged.
 SECRET_KEYS = {"plex.token", "plex.pending_token", "mqtt.password", "wrapped.server_salt",
-               "sonarr.api_key", "radarr.api_key", "sabnzbd.api_key", "tmdb.api_key"}
+               "sonarr.api_key", "radarr.api_key", "sabnzbd.api_key", "tmdb.api_key",
+               "boxoffice.token"}
 
 # Bounds for numeric settings edited in the UI.
 BOUNDS: dict[str, tuple[int, int]] = {
@@ -96,6 +104,7 @@ BOUNDS: dict[str, tuple[int, int]] = {
     "binge.min_episodes": (2, 20),
     "abandoned.days": (7, 730),
     "library.stale_months": (1, 60),
+    "library.barely_min_gb": (0, 100000),
     "backup.keep": (1, 60),
     "arr.sync_h": (1, 48),
 }
@@ -130,6 +139,10 @@ def set(conn: sqlite3.Connection, key: str, value: Any) -> None:  # noqa: A001 -
             lo, hi = BOUNDS[key]
             if not lo <= value <= hi:
                 raise ValueError(f"{key} must be between {lo} and {hi}")
+    elif isinstance(default, float):
+        value = float(value)
+        if key == "library.barely_share" and not 0 < value < 1:
+            raise ValueError(f"{key} must be between 0 and 1")
     elif isinstance(default, str):
         value = str(value)
     elif isinstance(default, list):   # lists are of ids

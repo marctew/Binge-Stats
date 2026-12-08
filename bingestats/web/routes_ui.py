@@ -264,6 +264,8 @@ EDITABLE = [
     ("binge.min_episodes", "Binge: episodes in a row to count", "number"),
     ("abandoned.days", "Show counts as abandoned after (days)", "number"),
     ("library.stale_months", "Library health: stale after (months)", "number"),
+    ("library.barely_share", "Library health: barely watched under (share watched, 0.15 = 15%)", "number"),
+    ("library.barely_min_gb", "Library health: barely watched from (GB)", "number"),
     ("ui.public_url", "Public URL for share links (blank: the address you're using)", "text"),
     ("map.tile_url", "Map tiles URL (blank for OpenStreetMap)", "text"),
     ("backup.keep", "Backups to keep", "number"),
@@ -406,7 +408,50 @@ def _render_settings(conn, *, new_token=None, new_token_name=None, new_webhook_s
                            backup_last=settings.get(conn, "backup.last_run_at"), arr_apps=arr.view(conn),
                            tmdb=tmdb.view(conn), plex_users=_plex_users_view(conn),
                            sab_categories=settings.get(conn, "sabnzbd.categories"),
-                           sab_allow_moves=settings.get(conn, "sabnzbd.allow_moves"))
+                           sab_allow_moves=settings.get(conn, "sabnzbd.allow_moves"), bo=_boxoffice_view(conn))
+
+
+def _boxoffice_view(conn):
+    from ..worker.boxoffice import map_people
+    names = [r[0] for r in conn.execute("SELECT DISTINCT who FROM boxoffice_requests WHERE via = 'person' "
+                                        "AND who IS NOT NULL ORDER BY who COLLATE NOCASE")]
+    return {"url": settings.get(conn, "boxoffice.url"), "has_token": bool(settings.get(conn, "boxoffice.token")),
+            "status": settings.get(conn, "boxoffice.status") or {}, "names": names, "mapped": map_people(conn, names),
+            "users": conn.execute("SELECT id, COALESCE(friendly_name, username) AS name FROM users "
+                                  "ORDER BY name COLLATE NOCASE").fetchall()}
+
+
+@bp.route("/settings/boxoffice", methods=["POST"])
+def settings_boxoffice():
+    """Box Office's address and token (write scope, for deleting from Find space), and who's who. Saving queues a
+    read, which is the test: it checks the address, the token's scope and reads the requests."""
+    conn = _db()
+    f = request.form
+    if f.get("clear_boxoffice") == "on":
+        settings.set(conn, "boxoffice.url", "")
+        settings.set(conn, "boxoffice.token", "")
+        settings.set(conn, "boxoffice.status", {})
+        flash("Box Office disconnected", "ok")
+        return redirect(url_for("ui.settings_page") + "#boxoffice")
+    url = (f.get("boxoffice.url") or "").strip().rstrip("/")
+    if url and not url.startswith(("http://", "https://")):
+        flash("Box Office: the URL should start with http:// or https://", "error")
+        return redirect(url_for("ui.settings_page") + "#boxoffice")
+    settings.set(conn, "boxoffice.url", url)
+    token = (f.get("boxoffice.token") or "").strip()
+    if token:
+        settings.set(conn, "boxoffice.token", token)
+    names = [k[4:] for k in f if k.startswith("map:")]
+    if names:
+        saved = dict(settings.get(conn, "boxoffice.user_map") or {})
+        for name in names:
+            v = f.get(f"map:{name}") or ""
+            saved[name] = int(v) if v.isdigit() else None
+        settings.set(conn, "boxoffice.user_map", saved)
+    if url and settings.get(conn, "boxoffice.token"):
+        return redirect(url_for("ui.job_page", job_id=jobs.ensure(conn, "boxoffice_sync")))
+    flash("Saved", "ok")
+    return redirect(url_for("ui.settings_page") + "#boxoffice")
 
 
 def _plex_users_view(conn):

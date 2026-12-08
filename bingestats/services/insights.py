@@ -169,10 +169,30 @@ def transcode_summary(conn: sqlite3.Connection, rng: stats.Range) -> dict:
 
 
 # -- library health ----------------------------------------------------------------------
+# Shows (docs/specs/clear-space.md section 3): a show dates from when it arrived (Sonarr's added date, else its
+# oldest episode), never from its newest file, because Plex resets added_at whenever a file is replaced. It stays
+# fresh while new episodes air (Plex's air dates, or Sonarr's last airing) or anyone watches it.
 
-TABS = {"stale": "Stale", "never": "Never watched", "cost": "GB per hour watched"}
+TABS = {"stale": "Stale", "never": "Never watched", "barely": "Barely watched", "cost": "GB per hour watched",
+        "cleared": "Cleared"}
 NEVER_DAYS = 90
 MONTH_S = 30.44 * 86400
+_EPOCH_DAY = {}
+
+
+def _air_ts(value: str | None) -> int | None:
+    """A YYYY-MM-DD air date as midnight UTC."""
+    if not value:
+        return None
+    v = value[:10]
+    if v not in _EPOCH_DAY:
+        import calendar
+        try:
+            y, m, d = (int(x) for x in v.split("-"))
+            _EPOCH_DAY[v] = calendar.timegm((y, m, d, 0, 0, 0))
+        except ValueError:
+            _EPOCH_DAY[v] = None
+    return _EPOCH_DAY[v]
 
 
 def _items(conn: sqlite3.Connection, library_id: int | None, kind: str | None) -> list[dict]:
@@ -184,20 +204,11 @@ def _items(conn: sqlite3.Connection, library_id: int | None, kind: str | None) -
     if kind in ("movie", "show"):
         where.append("m.type = ?")
         params.append(kind)
-    items = [dict(r) for r in conn.execute(
+    return [dict(r) for r in conn.execute(
         "SELECT m.rating_key, m.guid, m.type, m.title, m.year, m.thumb, m.added_at, m.size_bytes, m.library_id, "
-        "l.name AS library_name FROM media_items m LEFT JOIN libraries l ON l.id = m.library_id "
+        "m.tvdb_id, m.tmdb_id, m.synced_at, l.name AS library_name FROM media_items m "
+        "LEFT JOIN libraries l ON l.id = m.library_id "
         f"WHERE {' AND '.join(where)}", params)]
-    shows = [i["rating_key"] for i in items if i["type"] == "show"]
-    if shows:
-        sizes = {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
-            "SELECT grandparent_rating_key, SUM(size_bytes), COUNT(*), MAX(added_at) FROM media_items "
-            "WHERE type = 'episode' AND is_present = 1 GROUP BY grandparent_rating_key")}
-        for i in items:
-            if i["type"] == "show":
-                size, n, newest = sizes.get(i["rating_key"], (0, 0, None))
-                i.update(size_bytes=size or 0, episodes=n, newest_added=newest)
-    return items
 
 
 def _play_stats(conn: sqlite3.Connection) -> tuple[dict, dict]:
@@ -233,6 +244,153 @@ def _play_stats(conn: sqlite3.Connection) -> tuple[dict, dict]:
     return movies, shows
 
 
+def cleared_map(conn: sqlite3.Connection) -> dict[int, dict]:
+    """Show rating key -> {"show": cleared_at} or {season: cleared_at}: what Find space deleted. An item counts as
+    gone until a library sync after the deletion still finds it present."""
+    out: dict[int, dict] = {}
+    for r in conn.execute("SELECT rating_key, scope, seasons, cleared_at FROM clearances "
+                          "WHERE status = 'done' AND rating_key IS NOT NULL"):
+        d = out.setdefault(r["rating_key"], {})
+        if r["scope"] == "show":
+            d["show"] = max(d.get("show", 0), r["cleared_at"] or 0)
+        else:
+            for se in json.loads(r["seasons"] or "[]"):
+                n = se["season"] if isinstance(se, dict) else se
+                d[n] = max(d.get(n, 0), r["cleared_at"] or 0)
+    return out
+
+
+def _episode_watches(conn: sqlite3.Connection) -> tuple[dict, dict, dict]:
+    """From plays and Plex flags: per episode id (guid, else rk:<key>) {user: last}; per (show key, season)
+    the latest time; per show key {user: last}."""
+    guids = show_guids(conn)
+    eps: dict[str, dict] = defaultdict(dict)
+    seasons: dict[tuple, int] = {}
+    people: dict[str, dict] = defaultdict(dict)
+
+    def add(ep_id, show, season, user, t):
+        t = t or 0
+        if ep_id:
+            eps[ep_id][user] = max(eps[ep_id].get(user, 0), t)
+        if show:
+            if season is not None:
+                seasons[(show, season)] = max(seasons.get((show, season), 0), t)
+            people[show][user] = max(people[show].get(user, 0), t)
+    for r in conn.execute("SELECT user_id, guid, rating_key, started_at, grandparent_guid, grandparent_rating_key, "
+                          "grandparent_title, season_index FROM plays WHERE media_type = 'episode'"):
+        ep = r["guid"] or (f"rk:{r['rating_key']}" if r["rating_key"] else None)
+        add(ep, show_key(r, guids), r["season_index"], r["user_id"], r["started_at"])
+    for r in watched.episodes(conn):
+        ep = r["guid"] or f"rk:{r['rating_key']}"
+        add(ep, show_key(r, guids), r["season_index"], r["user_id"], r["started_at"])
+    return eps, seasons, people
+
+
+def _requests(conn: sqlite3.Connection) -> tuple[dict, dict]:
+    """Box Office requests: earliest per tvdb id and per tmdb id."""
+    by_tvdb, by_tmdb = {}, {}
+    for r in conn.execute("SELECT * FROM boxoffice_requests ORDER BY created_at, id"):
+        r = dict(r)
+        if r["tvdb_id"] and r["tvdb_id"] not in by_tvdb and r["kind"] == "tv":
+            by_tvdb[r["tvdb_id"]] = r
+        if r["tmdb_id"] and (r["kind"], r["tmdb_id"]) not in by_tmdb:
+            by_tmdb[(r["kind"], r["tmdb_id"])] = r
+    return by_tvdb, by_tmdb
+
+
+def boxoffice_on(conn: sqlite3.Connection) -> bool:
+    return bool(settings.get(conn, "boxoffice.url") and settings.get(conn, "boxoffice.token"))
+
+
+def _show_figures(conn: sqlite3.Connection, shows: list[dict], window_start: float) -> None:
+    """Fill in each show's arrival, airing, size, seasons and how much was watched in the window (in place)."""
+    if not shows:
+        return
+    sonarr = {r["tvdb_id"]: dict(r) for r in conn.execute(
+        "SELECT id, tvdb_id, status, ended, added_at, previous_airing FROM sonarr_series WHERE tvdb_id IS NOT NULL")}
+    cleared = cleared_map(conn)
+    eps_by_show: dict[int, list] = defaultdict(list)
+    for e in conn.execute("SELECT rating_key, guid, grandparent_rating_key, parent_rating_key, season_index, "
+                          "size_bytes, added_at, originally_available_at, synced_at FROM media_items "
+                          "WHERE type = 'episode' AND is_present = 1"):
+        eps_by_show[e["grandparent_rating_key"]].append(e)
+    ep_watch, season_watch, show_people = _episode_watches(conn)
+    for s in shows:
+        rk = s["rating_key"]
+        key = s["guid"] or f"rk:{rk}"
+        gone = cleared.get(rk, {})
+        son = sonarr.get(s.get("tvdb_id")) if s.get("tvdb_id") else None
+        size = touched = 0
+        n = skipped = 0
+        first_added = last_air = None
+        seasons: dict[int, dict] = {}
+        for e in eps_by_show.get(rk, []):
+            sn = e["season_index"] if e["season_index"] is not None else 0
+            t_gone = gone.get("show") or gone.get(sn)
+            if t_gone and t_gone > (e["synced_at"] or 0):
+                skipped += 1
+                continue                              # deleted by Find space, not seen again since
+            esize = e["size_bytes"] or 0
+            size += esize
+            n += 1
+            if e["added_at"]:
+                first_added = e["added_at"] if first_added is None else min(first_added, e["added_at"])
+            air = _air_ts(e["originally_available_at"])
+            if air:
+                last_air = air if last_air is None else max(last_air, air)
+            who = ep_watch.get(e["guid"] or f"rk:{e['rating_key']}") or ep_watch.get(f"rk:{e['rating_key']}") or {}
+            if who and max(who.values()) >= window_start:
+                touched += esize
+            se = seasons.setdefault(sn, {"season": sn, "rating_key": e["parent_rating_key"], "size_bytes": 0,
+                                         "episodes": 0, "file_sizes": set(), "last_aired_at": None,
+                                         "episode_ids": []})
+            se["size_bytes"] += esize
+            se["episodes"] += 1
+            se["file_sizes"].add(esize)
+            se["episode_ids"].append(e["guid"] or f"rk:{e['rating_key']}")
+            if air:
+                se["last_aired_at"] = air if se["last_aired_at"] is None else max(se["last_aired_at"], air)
+        for sn, se in seasons.items():
+            # A file holding two episodes is two Plex episodes of the same size: counted once.
+            se["episode_files"], se["files_bytes"] = len(se["file_sizes"]), sum(se["file_sizes"])
+            del se["file_sizes"]
+            se["last_watched_at"] = season_watch.get((key, sn))
+        prev = son["previous_airing"] if son else None
+        last_aired = max([t for t in (last_air, prev) if t] or [0]) or None
+        s.update(size_bytes=size, episodes=n, seasons=dict(sorted(seasons.items())),
+                 arrived_at=(son["added_at"] if son and son["added_at"] else None) or first_added or s["added_at"],
+                 last_aired_at=last_aired, sonarr_id=son["id"] if son else None,
+                 status=(son["status"] or ("ended" if son["ended"] else "continuing")) if son else None,
+                 ended=(bool(son["ended"]) or son["status"] == "ended") if son else True,
+                 bytes_touched=touched, share_watched=round(touched / size, 3) if size else 0.0,
+                 watchers=show_people.get(key, {}), cleared_all=bool(skipped and not n))
+        s["_episode_users"] = {eid: ep_watch.get(eid, {}) for se in seasons.values() for eid in se["episode_ids"]}
+
+
+def _request_columns(conn: sqlite3.Connection, rows: list[dict], names: dict[int, str]) -> None:
+    by_tvdb, by_tmdb = _requests(conn)
+    for r in rows:
+        req = None
+        if r["type"] == "show":
+            req = by_tvdb.get(r.get("tvdb_id")) or by_tmdb.get(("tv", r.get("tmdb_id")))
+        else:
+            req = by_tmdb.get(("film", r.get("tmdb_id")))
+        r["requested_by"] = req["who"] if req else None
+        r["requested_on"] = req["created_at"] if req else None
+        r["requested_user"] = req["user_id"] if req else None
+        r["requester_watched"] = None
+        if not req or not req["user_id"]:
+            continue
+        uid = req["user_id"]
+        if r["type"] == "show":
+            eu = r.get("_episode_users") or {}
+            seen = sum(1 for users in eu.values() if uid in users)
+            share = seen / len(eu) if eu else 0
+            r["requester_watched"] = "No" if not seen else ("Started" if share < 0.1 else f"{round(share * 100)}%")
+        else:
+            r["requester_watched"] = "Yes" if uid in r.get("watchers", {}) else "No"
+
+
 def library_health(conn: sqlite3.Connection, *, library_id: int | None = None, kind: str | None = None,
                    now: float | None = None) -> dict:
     now = now or time.time()
@@ -240,31 +398,60 @@ def library_health(conn: sqlite3.Connection, *, library_id: int | None = None, k
     cutoff = now - months * MONTH_S
     never_cutoff = now - NEVER_DAYS * 86400
     movies, shows = _play_stats(conn)
+    items = _items(conn, library_id, kind)
+    _show_figures(conn, [i for i in items if i["type"] == "show"], cutoff)
+    film_people: dict[str, dict] = defaultdict(dict)
+    if any(i["type"] == "movie" for i in items) and boxoffice_on(conn):
+        for r in conn.execute("SELECT guid, user_id, MAX(started_at) t FROM plays WHERE media_type = 'movie' "
+                              "GROUP BY guid, user_id"):
+            film_people[r["guid"]][r["user_id"]] = r["t"]
     rows = []
-    for i in _items(conn, library_id, kind):
+    for i in items:
         s = (movies if i["type"] == "movie" else shows).get(i["guid"]) if i["guid"] else None
         if s is None and i["type"] == "show":
             s = shows.get(f"rk:{i['rating_key']}")
         s = s or {"plays": 0, "play_s": 0, "last_played": None, "last_user": None}
+        if i.get("cleared_all"):
+            continue                                   # deleted by Find space
         hours = s["play_s"] / 3600
         size_gb = (i["size_bytes"] or 0) / 1e9
-        rows.append({**i, **s, "hours": round(hours, 1),
-                     "gb_per_hour": round(size_gb / hours, 1) if hours >= 0.05 else None})
-    added = lambda r: r.get("newest_added") or r["added_at"] or 0  # noqa: E731 - a show counts from its newest episode
-    stale = [r for r in rows if added(r) < cutoff and (r["last_played"] or 0) < cutoff]
-    never = [r for r in rows if added(r) < never_cutoff and not r["plays"] and not r.get("flagged")]
+        row = {**i, **s, "hours": round(hours, 1),
+               "gb_per_hour": round(size_gb / hours, 1) if hours >= 0.05 else None}
+        if i["type"] == "movie":
+            row.update(arrived_at=i["added_at"], watchers=film_people.get(i["guid"], {}))
+        rows.append(row)
+    names = {r["id"]: r["name"] for r in conn.execute(
+        "SELECT id, COALESCE(friendly_name, username) AS name FROM users")}
+    if boxoffice_on(conn):
+        _request_columns(conn, rows, names)
+    arrived = lambda r: r.get("arrived_at") or r["added_at"] or 0  # noqa: E731
+
+    def is_stale(r):
+        if (r["last_played"] or 0) >= cutoff or arrived(r) >= cutoff:
+            return False
+        return r["type"] != "show" or (r.get("last_aired_at") or 0) < cutoff
+    stale = [r for r in rows if is_stale(r)]
+    never = [r for r in rows if arrived(r) < never_cutoff and not r["plays"] and not r.get("flagged")]
+    share_min = float(settings.get(conn, "library.barely_share"))
+    min_bytes = int(settings.get(conn, "library.barely_min_gb")) * 1e9
+    barely = [r for r in rows if r["type"] == "show" and (r["last_played"] or 0) >= cutoff
+              and r["share_watched"] < share_min and (r["size_bytes"] or 0) >= min_bytes]
     cost = [r for r in rows if r["size_bytes"]]
     by_size = lambda r: -(r["size_bytes"] or 0)  # noqa: E731
     stale.sort(key=by_size)
     never.sort(key=by_size)
+    barely.sort(key=lambda r: -((r["size_bytes"] or 0) - r["bytes_touched"]))
     # no plays = infinite cost: those first (biggest first), then the worst ratio
     cost.sort(key=lambda r: (r["gb_per_hour"] is not None, -(r["gb_per_hour"] or 0), by_size(r)))
     return {
-        "months": months, "never_days": NEVER_DAYS,
-        "stale": stale, "never": never, "cost": cost,
+        "months": months, "never_days": NEVER_DAYS, "barely_share": share_min,
+        "barely_min_gb": int(settings.get(conn, "library.barely_min_gb")), "boxoffice": boxoffice_on(conn),
+        "stale": stale, "never": never, "barely": barely, "cost": cost, "rows": rows,
         "totals": {
             "stale_bytes": sum(r["size_bytes"] or 0 for r in stale), "stale_items": len(stale),
             "never_bytes": sum(r["size_bytes"] or 0 for r in never), "never_items": len(never),
+            "barely_bytes": sum((r["size_bytes"] or 0) - r["bytes_touched"] for r in barely),
+            "barely_items": len(barely),
             "item_count": len(rows), "bytes": sum(r["size_bytes"] or 0 for r in rows),
         },
     }
@@ -275,11 +462,22 @@ def health_csv(rows: list[dict], tz) -> str:
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["title", "year", "type", "library", "size_gb", "added", "plays", "hours_watched", "gb_per_hour",
-                "last_played", "last_played_by"])
+                "last_played", "last_played_by", "last_aired", "share_watched_12m", "requested_by", "requested_on",
+                "requester_watched"])
     fmt = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d") if ts else ""  # noqa: E731
     for r in rows:
         w.writerow([r["title"], r["year"] or "", r["type"], r["library_name"] or "",
-                    round((r["size_bytes"] or 0) / 1e9, 2), fmt(r.get("newest_added") or r["added_at"]), r["plays"],
+                    round((r["size_bytes"] or 0) / 1e9, 2), fmt(r.get("arrived_at") or r["added_at"]), r["plays"],
                     r["hours"], "" if r["gb_per_hour"] is None else r["gb_per_hour"], fmt(r["last_played"]),
-                    r["last_user"] or ""])
+                    r["last_user"] or "", fmt(r.get("last_aired_at")),
+                    "" if r["type"] != "show" else r.get("share_watched", 0),
+                    r.get("requested_by") or "", fmt(r.get("requested_on")), r.get("requester_watched") or ""])
     return out.getvalue()
+
+
+def public_row(r: dict) -> dict:
+    """A health row without the working parts (for JSON)."""
+    out = {k: v for k, v in r.items() if not k.startswith("_") and k not in ("watchers",)}
+    if "seasons" in out:
+        out["seasons"] = [{k: v for k, v in se.items() if k != "episode_ids"} for se in out["seasons"].values()]
+    return out

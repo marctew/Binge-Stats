@@ -461,7 +461,55 @@ ALTER TABLE users ADD COLUMN plex_protected INTEGER NOT NULL DEFAULT 0;
 """)
 
 
-MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15]
+SHIPPED_SPACE_RULES = [
+    ("Ended & forgotten", {"target_tb": 2.0, "months": 12, "min_gb": 50, "status": ["ended"], "mode": "show",
+                           "keep_latest": 1, "skip_new_episode": True, "new_episode_months": 12, "skip_pinned": True,
+                           "skip_requested": True, "requested_months": 6, "skip_watched_by": [], "sort": "oldest",
+                           "default_then": "not_wanted"}),
+    ("Trim long runners", {"target_tb": 2.0, "months": 24, "min_gb": 100, "status": ["continuing"], "mode": "seasons",
+                           "keep_latest": 1, "skip_new_episode": False, "new_episode_months": 24, "skip_pinned": True,
+                           "skip_requested": True, "requested_months": 6, "skip_watched_by": [], "sort": "biggest",
+                           "default_then": "keep_following"}),
+]
+
+
+def _m16(conn: sqlite3.Connection) -> None:
+    """Clear space (docs/specs/clear-space.md): Box Office's requests (worker), Find space rule sets (web) and
+    the record of every deletion (web queues, worker fills in)."""
+    _run_script_in_tx(conn, """
+CREATE TABLE boxoffice_requests (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, title TEXT, year INTEGER,
+  tvdb_id INTEGER, tmdb_id INTEGER, imdb_id TEXT,
+  who TEXT, via TEXT NOT NULL, user_id INTEGER REFERENCES users(id),
+  created_at INTEGER NOT NULL, synced_at INTEGER NOT NULL
+);
+CREATE INDEX boxoffice_requests_tvdb ON boxoffice_requests(tvdb_id);
+CREATE INDEX boxoffice_requests_tmdb ON boxoffice_requests(tmdb_id);
+CREATE TABLE space_rules (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, params TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE clearances (
+  id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id),
+  rating_key INTEGER, tvdb_id INTEGER, title TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('show','seasons')), seasons TEXT,
+  then_ TEXT NOT NULL CHECK (then_ IN ('keep_following','not_wanted')),
+  expected_bytes INTEGER, freed_bytes INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('queued','done','failed')), message TEXT,
+  batch_url TEXT, created_at INTEGER NOT NULL, cleared_at INTEGER
+);
+CREATE INDEX clearances_job ON clearances(job_id);
+CREATE INDEX clearances_rk ON clearances(rating_key);
+""")
+    import json as _json
+    import time as _time
+    now = int(_time.time())
+    for name, params in SHIPPED_SPACE_RULES:
+        conn.execute("INSERT INTO space_rules (name, params, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                     (name, _json.dumps(params), now, now))
+
+
+MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15, _m16]
 LATEST = len(MIGRATIONS)
 
 

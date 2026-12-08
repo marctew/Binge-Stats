@@ -1,0 +1,63 @@
+{# The Find space list (re-rendered on every change of the panel). #}
+{% from "macros/ui.html" import poster %}
+{% set s = space %}
+<div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-2/30 p-3">
+  <div>
+    <div class="text-lg font-semibold">→ {{ s.count | plural('show') }} · {{ s.total_bytes | filesize }}</div>
+    <div class="text-xs text-muted">
+      {% if s.target_bytes %}{{ 'Target reached' if s.reached else 'Short of the target' }} ({{ s.target_bytes | filesize }}) · {% endif %}{{ '{:,}'.format(s.matches) }} {{ 'show matches' if s.matches == 1 else 'shows match' }}
+      {% if rule %} · Rule set: {{ rule.name }}{% if modified %} <span class="badge-warning">modified</span>{% endif %}{% endif %}
+    </div>
+  </div>
+  {% if boxoffice %}
+  <button type="button" class="btn-danger" {{ 'disabled' if not s.count }}
+          hx-post="{{ url_for('insights.find_space_review') }}" hx-target="#find-space-dialog" hx-swap="innerHTML">
+    Review and delete…</button>
+  {% else %}
+  <span class="text-xs text-faint">Connect Box Office in <a class="underline" href="{{ url_for('ui.settings_page') }}#arr">Settings</a> to delete from here.</span>
+  {% endif %}
+</div>
+
+{% if s.rows %}
+<ul class="mt-3 divide-y divide-border">
+  {% for r in s.rows %}
+  {% if s.line_after is not none and loop.index0 == s.line_after + 1 %}
+  <li class="py-2 text-center text-xs font-medium uppercase tracking-wide text-accent">Target reached · more to swap in below</li>
+  {% endif %}
+  <li class="flex flex-wrap items-center gap-3 py-2.5 {{ 'opacity-60' if not r.ticked }}">
+    <input type="hidden" name="shown" value="{{ r.rating_key }}">
+    <input type="hidden" name="sig_{{ r.rating_key }}" value="{{ r.sig }}">
+    <label class="flex min-w-0 flex-1 items-center gap-3" {% if r.why_not %}title="{{ r.why_not }}"{% endif %}>
+      <input type="checkbox" name="pick" value="{{ r.rating_key }}" class="rounded" {{ 'checked' if r.ticked }} {{ 'disabled' if not r.tickable }}
+             aria-label="Delete {{ r.title }}">
+      {{ poster(r.thumb, r.title, 'w-8', 'poster', 150) }}
+      <span class="min-w-0">
+        <span class="block truncate font-medium">{{ r.title }}{% if r.year %} <span class="text-muted">({{ r.year }})</span>{% endif %}{% if r.season_label %} <span class="text-muted">— {{ r.season_label }}</span>{% endif %}</span>
+        <span class="block truncate text-xs text-muted">
+          {{ r.size_bytes | filesize }} ·
+          last watched {{ r.last_watched_at | localtime('%b %Y') if r.last_watched_at else 'never' }}
+          · {{ (r.status or 'no Sonarr match') }}
+          {% if boxoffice %} · requested by {{ r.requested_by or '—' }}{% endif %}
+          {% if r.why_not %} · <span class="text-warning">{{ r.why_not }}</span>{% endif %}
+        </span>
+      </span>
+    </label>
+    {% if r.tickable %}
+    <label class="sr-only" for="then-{{ r.rating_key }}">Then, for {{ r.title }}</label>
+    <select id="then-{{ r.rating_key }}" name="then_{{ r.rating_key }}" class="input w-auto py-1 text-sm">
+      {% for k, label in thens.items() %}<option value="{{ k }}" {{ 'selected' if r.then == k }}>{{ label }}</option>{% endfor %}
+    </select>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if s.pages > 1 %}
+<div class="mt-3 flex items-center justify-center gap-2 text-sm">
+  {% if s.page > 1 %}<button type="button" class="btn-ghost" hx-post="{{ url_for('insights.find_space') }}" hx-target="#find-space-list" hx-vals='{"page": "{{ s.page - 1 }}"}'>Previous</button>{% endif %}
+  <span class="text-muted">Page {{ s.page }} of {{ s.pages }}</span>
+  {% if s.page < s.pages %}<button type="button" class="btn-ghost" hx-post="{{ url_for('insights.find_space') }}" hx-target="#find-space-list" hx-vals='{"page": "{{ s.page + 1 }}"}'>Next</button>{% endif %}
+</div>
+{% endif %}
+{% else %}
+<div class="mt-3 rounded-xl p-6 text-center text-sm text-faint">Nothing matches these rules. Loosen them: fewer months, a smaller minimum, or fewer skips.</div>
+{% endif %}

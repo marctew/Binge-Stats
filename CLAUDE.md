@@ -6,9 +6,9 @@ Self-hosted Plex monitoring and stats, a modern Tautulli replacement. Read DESIG
 
 - `bingestats/` the app: Flask + plain `sqlite3` (schema and migrations in `bingestats/db.py`), Jinja + HTMX + Alpine + Tailwind, ECharts. No ORM, no JS framework, no Node.
 - `bingestats/plex/` the only code that knows Plex's API shape. Everything else uses its dataclasses.
-- `bingestats/arr/` the only code that knows Sonarr, Radarr and SABnzbd's APIs. GET only, except `SabClient.move` (SABnzbd `mode=switch`, behind `sabnzbd.allow_moves`). Never add another write call.
+- `bingestats/arr/` the only code that knows Sonarr, Radarr, SABnzbd and Box Office's APIs. Towards Sonarr, Radarr and SABnzbd: GET only, except `SabClient.move` (SABnzbd `mode=switch`, behind `sabnzbd.allow_moves`). Towards Box Office (`arr/boxoffice.py`): GET, plus the one `clear_space` action (Find space's deletions; Box Office does the Sonarr writes). Never add another write call.
 - `bingestats/tmdb/` the only code that knows TMDB's API. GET only.
-- `bingestats/worker/` the only process that writes sessions, plays, library and user data, Plex's watched flags (`plex_watched`, `plex_user_tokens` status), and the API's events and webhook deliveries. The web process writes settings, rules, tokens, jobs, alert acknowledgements, viewer logins, share salts, pins, pasted Plex user tokens, webhooks (Settings), and the API's idempotency keys and action log (`api_idempotency`, `api_audit`) only; the worker prunes those two.
+- `bingestats/worker/` the only process that writes sessions, plays, library and user data, Plex's watched flags (`plex_watched`, `plex_user_tokens` status), Box Office's requests (`boxoffice_requests`), deletion results (`clearances` status), and the API's events and webhook deliveries. The web process writes settings, rules, tokens, jobs, alert acknowledgements, viewer logins, share salts, pins, pasted Plex user tokens, webhooks (Settings), Find space rule sets (`space_rules`), queued deletions (a `clear_space` job and its `clearances` rows), and the API's idempotency keys and action log (`api_idempotency`, `api_audit`) only; the worker prunes those two.
 - `bingestats/services/` all business operations. UI routes and the REST API both call these; routes stay thin.
 - `docker/` Dockerfile and compose. `scripts/build-css.sh` for local CSS builds.
 
@@ -16,6 +16,7 @@ Self-hosted Plex monitoring and stats, a modern Tautulli replacement. Read DESIG
 
 - Plex only. SQLite only. Don't add Jellyfin/Emby or another database.
 - One admin, plus viewer logins that see only their own data (`web/routes_me.py`, gated in `web/auth.py`). Viewer access is an allow-list: any new page is admin-only unless it's added to the `me` blueprint and scoped to `session["viewer"]`.
+- Deleting (docs/specs/clear-space.md) is only ever a person pressing Delete in Find space: no schedules, no automatic deletes. Binge decides, Box Office deletes; Binge never writes to Sonarr.
 - Ingest is polling `/status/sessions`; the websocket only nudges a poll. No Plex webhooks.
 - Plex's own watched flags are read per user into `plex_watched` (`docs/specs/plex-watched.md`) and only answer "has this person watched it", through `services/watched.py`. They are never plays: watch time, history, binges, stats and Wrapped don't see them. Nothing is ever written to Plex.
 - The Plex token never reaches the browser: images go through `/img/` (the UI) and `/api/v1/images/` (API readers and display pages).

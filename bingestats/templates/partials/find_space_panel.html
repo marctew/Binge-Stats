@@ -1,0 +1,97 @@
+{# Find space (docs/specs/clear-space.md section 5): the controls post with HTMX and the list below re-renders.
+   Nothing is written until Review and delete → Delete. #}
+{% from "macros/ui.html" import confirm_button %}
+{% from "macros/icons.html" import icon %}
+<section id="find-space" class="card mb-6 p-4 sm:p-5" x-data="{ open: true }">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <button type="button" class="flex items-center gap-2 text-left" @click="open = !open" :aria-expanded="open">
+      {{ icon('chevron-down', 'h-4 w-4 transition') }}
+      <span class="font-semibold">Find space</span>
+      <span class="text-sm text-muted">Pick shows to delete, by rules you can change</span>
+    </button>
+    <form method="get" action="{{ url_for('insights.library_health_page') }}" class="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="type" value="show">
+      <label class="sr-only" for="fs-rule">Rule set</label>
+      <select id="fs-rule" name="rule" class="input w-auto" onchange="this.form.submit()">
+        <option value="">Rule set…</option>
+        {% for r in rules %}<option value="{{ r.id }}" {{ 'selected' if rule and rule.id == r.id }}>{{ r.name }}</option>{% endfor %}
+      </select>
+      <noscript><button class="btn-ghost">Load</button></noscript>
+    </form>
+  </div>
+
+  <form id="fs-form" method="post" x-show="open" class="mt-4"
+        @keydown.enter="if ($event.target.tagName === 'INPUT') $event.preventDefault()"
+        hx-post="{{ url_for('insights.find_space') }}" hx-target="#find-space-list" hx-swap="innerHTML"
+        hx-trigger="change, input changed delay:600ms from:.fs-num">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="form" value="1">
+    <input type="hidden" name="rule_id" value="{{ rule.id if rule else '' }}">
+    <div class="grid gap-x-6 gap-y-3 text-sm md:grid-cols-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <label for="fs-target">Find</label>
+        <input id="fs-target" name="target_tb" type="number" step="0.1" min="0" value="{{ p.target_tb }}" class="input fs-num w-24">
+        <span>TB</span><span class="text-xs text-faint">(0 lists everything that matches)</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label for="fs-months">Unwatched for at least</label>
+        <input id="fs-months" name="months" type="number" min="1" max="120" value="{{ p.months }}" class="input fs-num w-20">
+        <span>months</span>
+        <label for="fs-min" class="ml-2">Min size</label>
+        <input id="fs-min" name="min_gb" type="number" min="0" value="{{ p.min_gb }}" class="input fs-num w-24"><span>GB</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="text-muted">Shows:</span>
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="status" value="ended" class="rounded" {{ 'checked' if 'ended' in p.status }}> ended</label>
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="status" value="continuing" class="rounded" {{ 'checked' if 'continuing' in p.status }}> continuing</label>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="text-muted">Delete:</span>
+        <label class="flex items-center gap-1.5"><input type="radio" name="mode" value="show" {{ 'checked' if p.mode == 'show' }}> whole show</label>
+        <label class="flex items-center gap-1.5"><input type="radio" name="mode" value="seasons" {{ 'checked' if p.mode == 'seasons' }}> older seasons, keep latest</label>
+        <input aria-label="Seasons to keep" name="keep_latest" type="number" min="1" max="50" value="{{ p.keep_latest }}" class="input fs-num w-16">
+      </div>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 md:col-span-2">
+        <span class="text-muted">Skip:</span>
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="skip_new_episode" value="1" class="rounded" {{ 'checked' if p.skip_new_episode }}>
+          new episode in last <input aria-label="Months for a new episode" name="new_episode_months" type="number" min="1" max="120" value="{{ p.new_episode_months }}" class="input fs-num w-16"> months</label>
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="skip_pinned" value="1" class="rounded" {{ 'checked' if p.skip_pinned }}> pinned by anyone</label>
+        {% if boxoffice %}
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="skip_requested" value="1" class="rounded" {{ 'checked' if p.skip_requested }}>
+          requested in the last <input aria-label="Months for a request" name="requested_months" type="number" min="1" max="120" value="{{ p.requested_months }}" class="input fs-num w-16"> months</label>
+        {% else %}<input type="hidden" name="requested_months" value="{{ p.requested_months }}">{% endif %}
+        <div class="relative" x-data="{ who: false }" @click.outside="who = false">
+          <button type="button" class="btn-ghost" @click="who = !who">watched in window by{% if p.skip_watched_by %}: {{ p.skip_watched_by | length }}{% else %}…{% endif %}</button>
+          <div x-cloak x-show="who" class="card absolute z-20 mt-1 max-h-64 w-56 overflow-y-auto p-2 shadow-xl">
+            {% for u in people %}
+            <label class="flex items-center gap-2 rounded px-2 py-1 hover:bg-surface-2"><input type="checkbox" name="skip_watched_by" value="{{ u.id }}" class="rounded" {{ 'checked' if u.id in p.skip_watched_by }}> {{ u.name }}</label>
+            {% else %}<p class="px-2 py-1 text-faint">No people yet</p>{% endfor %}
+          </div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 md:col-span-2">
+        <span class="text-muted">Sort:</span>
+        {% for k, label in sorts.items() %}
+        <label class="flex items-center gap-1.5"><input type="radio" name="sort" value="{{ k }}" {{ 'checked' if p.sort == k }}> {{ label | lower }}</label>
+        {% endfor %}
+      </div>
+      <div class="flex flex-wrap items-center gap-2 md:col-span-2">
+        <label for="fs-then" class="text-muted">Then, by default:</label>
+        <select id="fs-then" name="default_then" class="input w-auto">
+          <option value="auto" {{ 'selected' if p.default_then == 'auto' }}>Not wanted if ended, else keep following</option>
+          {% for k, label in thens.items() %}<option value="{{ k }}" {{ 'selected' if p.default_then == k }}>{{ label }}</option>{% endfor %}
+        </select>
+        <span class="ml-auto flex flex-wrap items-center gap-2">
+          <label class="sr-only" for="fs-name">Rule set name</label>
+          <input id="fs-name" name="rule_name" class="input w-44" placeholder="Rule set name" value="{{ rule.name if rule else '' }}">
+          <button class="btn-ghost" formaction="{{ url_for('insights.space_rule_save') }}">Save as…</button>
+          {% if rule %}{{ confirm_button('Delete rule set', 'Delete the rule set ' ~ rule.name ~ '?', 'Delete',
+                                         formaction=url_for('insights.space_rule_delete', rule_id=rule.id)) }}{% endif %}
+        </span>
+      </div>
+    </div>
+
+    <div id="find-space-list" class="mt-5">{% include "partials/find_space_list.html" %}</div>
+    <div id="find-space-dialog"></div>
+  </form>
+</section>
