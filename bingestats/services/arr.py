@@ -304,6 +304,16 @@ def to_csv(kind: str, rows: list[dict]) -> str:
 
 # -- "open in" links -------------------------------------------------------------------------
 
+def plex_url(conn: sqlite3.Connection, rating_key) -> str | None:
+    """Plex Web's page for an item on this server, or None before the first poll has named the server."""
+    from urllib.parse import quote
+    srv = conn.execute("SELECT machine_id FROM servers ORDER BY id LIMIT 1").fetchone()
+    if not (srv and srv["machine_id"] and rating_key):
+        return None
+    key = quote(f"/library/metadata/{rating_key}", safe="")
+    return f"https://app.plex.tv/desktop/#!/server/{srv['machine_id']}/details?key={key}"
+
+
 def item_links(conn: sqlite3.Connection, item: dict) -> list[dict]:
     """Buttons for an item page: Plex always; Sonarr for a show (or its seasons and
     episodes) and Radarr for a film, when they're connected and know the item."""
@@ -312,11 +322,9 @@ def item_links(conn: sqlite3.Connection, item: dict) -> list[dict]:
 
     def base(app: str) -> str:            # the public address if set, else the one Binge Stats reads from
         return (settings.get(conn, f"{app}.link_url") or settings.get(conn, f"{app}.url")).rstrip("/")
-    srv = conn.execute("SELECT machine_id FROM servers ORDER BY id LIMIT 1").fetchone()
-    if srv and srv["machine_id"] and item.get("rating_key") and item.get("is_present", 1):
-        key = quote(f"/library/metadata/{item['rating_key']}", safe="")
-        links.append({"app": "plex", "label": "Open in Plex",
-                      "url": f"https://app.plex.tv/desktop/#!/server/{srv['machine_id']}/details?key={key}"})
+    url = plex_url(conn, item.get("rating_key")) if item.get("is_present", 1) else None
+    if url:
+        links.append({"app": "plex", "label": "Open in Plex", "url": url})
     t = item.get("type")
     if t in ("show", "season", "episode") and configured(conn)["sonarr"]:
         tvdb = item.get("tvdb_id") if t == "show" else None

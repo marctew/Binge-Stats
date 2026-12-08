@@ -44,6 +44,11 @@
         </span>
       </span>
     </label>
+    {% if r.plex_url %}
+    <a href="{{ r.plex_url }}" target="_blank" rel="noopener noreferrer" class="btn-ghost px-2.5 py-1 text-sm"
+       aria-label="Open {{ r.title }} in Plex" title="Open in Plex">
+      <span class="h-2.5 w-2.5 rounded-full bg-[#e5a00d]"></span>Plex ↗</a>
+    {% endif %}
     {% if r.tickable %}
     <label class="sr-only" for="then-{{ r.rating_key }}">Then, for {{ r.title }}</label>
     <select id="then-{{ r.rating_key }}" name="then_{{ r.rating_key }}" class="input w-auto py-1 text-sm">

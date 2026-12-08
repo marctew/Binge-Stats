@@ -62,6 +62,9 @@ def _space_users(conn):
 
 def _space_context(conn, params, rule, *, health=None, chosen=None, thens=None, page=1):
     space = clear_space.find_space(conn, params, chosen=chosen, thens=thens, page=page)
+    from ..services import arr
+    for r in space["rows"]:
+        r["plex_url"] = arr.plex_url(conn, r["rating_key"])
     return {"space": space, "p": params, "rule": rule, "rules": clear_space.rule_sets(conn),
             "modified": bool(rule) and rule["params"] != params, "sorts": clear_space.SORTS,
             "thens": clear_space.THENS, "people": _space_users(conn), "boxoffice": insights.boxoffice_on(conn)}
