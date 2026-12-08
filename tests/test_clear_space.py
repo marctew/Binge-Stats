@@ -528,6 +528,44 @@ def test_requests_sync_and_people_mapping(lib):
 
 # -- 13: the migration -------------------------------------------------------------------
 
+def test_protected_shows_are_never_listed(lib):
+    lib.show(1, "Keep me", tvdb=1, seasons={1: 10}, sonarr={})
+    lib.show(2, "Fair game", tvdb=2, seasons={1: 5}, sonarr={})
+    assert titles(find(lib.c, target_tb=0)["rows"]) == ["Keep me", "Fair game"]
+    clear_space.protect(lib.c, 1, now=NOW)
+    clear_space.protect(lib.c, 1, now=NOW)                                  # twice is fine
+    for kw in ({}, {"mode": "seasons", "keep_latest": 1}, {"sort": "biggest"}):
+        assert "Keep me" not in titles(find(lib.c, target_tb=0, **kw)["rows"])
+    [x] = clear_space.protected(lib.c)
+    assert x["title"] == "Keep me" and x["is_present"] and x["size_bytes"] > 0 and x["created_at"] == NOW
+    clear_space.unprotect(lib.c, 1)
+    assert "Keep me" in titles(find(lib.c, target_tb=0)["rows"]) and clear_space.protected(lib.c) == []
+    with pytest.raises(clear_space.Refused):
+        clear_space.protect(lib.c, 999)
+
+
+def test_a_protected_show_cannot_be_deleted(lib):
+    lib.show(1, "Keep me", tvdb=1, seasons={1: 10}, sonarr={})
+    _connect_boxoffice(lib.c)
+    p = params(target_tb=0)
+    [r] = clear_space.find_space(lib.c, p, NOW)["rows"]
+    clear_space.protect(lib.c, 1, now=NOW)
+    with pytest.raises(clear_space.Refused):
+        clear_space.queue(lib.c, p, {1: "not_wanted"}, {1: r["sig"]}, reason="t", now=NOW)
+
+
+def test_migration_adds_space_protected(tmp_path, monkeypatch):
+    c = db.connect(tmp_path / "old.db")
+    monkeypatch.setattr(db, "LATEST", 16)
+    db.migrate(c)
+    c.execute("INSERT INTO space_rules (name, params, created_at, updated_at) VALUES ('Mine', '{}', 1, 1)")
+    monkeypatch.setattr(db, "LATEST", len(db.MIGRATIONS))
+    assert db.migrate(c) == db.LATEST >= 17
+    c.execute("INSERT INTO space_protected (rating_key, title, created_at) VALUES (1, 'T', 1)")
+    assert c.execute("SELECT COUNT(*) FROM space_rules").fetchone()[0] == 3
+    c.close()
+
+
 def test_migration_upgrades_an_old_database(tmp_path, monkeypatch):
     c = db.connect(tmp_path / "old.db")
     monkeypatch.setattr(db, "LATEST", 15)
@@ -535,7 +573,7 @@ def test_migration_upgrades_an_old_database(tmp_path, monkeypatch):
     c.execute("INSERT INTO users (id, username, share_salt) VALUES (1, 'sam', 's')")
     c.execute("INSERT INTO jobs (kind, created_at) VALUES ('backup', 1)")
     monkeypatch.setattr(db, "LATEST", len(db.MIGRATIONS))
-    assert db.migrate(c) == 16
+    assert db.migrate(c) == db.LATEST >= 16
     assert c.execute("SELECT COUNT(*) FROM space_rules").fetchone()[0] == 2
     c.execute("INSERT INTO clearances (job_id, title, scope, then_, status, created_at) "
               "VALUES (1, 'T', 'show', 'not_wanted', 'queued', 1)")
@@ -614,6 +652,21 @@ def test_each_row_links_to_the_show_in_plex(web, app_conn):
     assert 'aria-label="Open Twenty Four in Plex"' in body
     app_conn.execute("UPDATE servers SET machine_id = NULL")
     assert "app.plex.tv" not in web.post("/insights/library-health/find-space", _space_form(web)).data.decode()
+
+
+def test_protect_and_unprotect_from_the_panel(web, app_conn):
+    body = web.post("/insights/library-health/find-space", _space_form(web)).data.decode()
+    assert 'aria-label="Protect Twenty Four"' in body and "Protected (0)" in body and "Nothing protected" in body
+    body = web.post("/insights/library-health/find-space/protect", _space_form(web, protect="1")).data.decode()
+    assert "Protected (1)" in body and 'aria-label="Unprotect Twenty Four"' in body
+    assert 'aria-label="Protect Twenty Four"' not in body                  # gone from the list itself
+    assert app_conn.execute("SELECT title FROM space_protected").fetchone()[0] == "Twenty Four"
+    assert "Protected (1)" in web.get("/insights/library-health?type=show").data.decode()
+    body = web.post("/insights/library-health/find-space/protect", _space_form(web, unprotect="1")).data.decode()
+    assert "Protected (0)" in body and 'aria-label="Protect Twenty Four"' in body
+    r = web.post("/insights/library-health/find-space/protect", _space_form(web, protect="424242"))
+    assert r.status_code == 200                                          # a show that's gone: nothing saved
+    assert app_conn.execute("SELECT COUNT(*) FROM space_protected").fetchone()[0] == 0
 
 
 def test_unticked_rows_are_not_deleted(web, app_conn):

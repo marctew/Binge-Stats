@@ -66,6 +66,7 @@ def _space_context(conn, params, rule, *, health=None, chosen=None, thens=None, 
     for r in space["rows"]:
         r["plex_url"] = arr.plex_url(conn, r["rating_key"])
     return {"space": space, "p": params, "rule": rule, "rules": clear_space.rule_sets(conn),
+            "protected": clear_space.protected(conn),
             "modified": bool(rule) and rule["params"] != params, "sorts": clear_space.SORTS,
             "thens": clear_space.THENS, "people": _space_users(conn), "boxoffice": insights.boxoffice_on(conn)}
 
@@ -117,6 +118,23 @@ def library_health_page():
 @bp.route("/library-health/find-space", methods=["POST"])
 def find_space():
     conn = _db()
+    params, rule, chosen, _picked, thens, _sigs, page = _form_space(conn)
+    return render_template("partials/find_space_list.html",
+                           **_space_context(conn, params, rule, chosen=chosen, thens=thens, page=page))
+
+
+@bp.route("/library-health/find-space/protect", methods=["POST"])
+def find_space_protect():
+    """Protect or unprotect one show (saved against the show), then the list again with the same controls."""
+    conn = _db()
+    f = request.form
+    try:
+        if (f.get("protect") or "").isdigit():
+            clear_space.protect(conn, int(f["protect"]))
+        elif (f.get("unprotect") or "").isdigit():
+            clear_space.unprotect(conn, int(f["unprotect"]))
+    except clear_space.Refused:
+        pass                                        # gone from the library since the list was drawn
     params, rule, chosen, _picked, thens, _sigs, page = _form_space(conn)
     return render_template("partials/find_space_list.html",
                            **_space_context(conn, params, rule, chosen=chosen, thens=thens, page=page))

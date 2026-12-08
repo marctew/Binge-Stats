@@ -1,5 +1,7 @@
 {# The Find space list (re-rendered on every change of the panel). #}
 {% from "macros/ui.html" import poster %}
+{% from "macros/media.html" import collapsible %}
+{% from "macros/icons.html" import icon %}
 {% set s = space %}
 <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-2/30 p-3">
   <div>
@@ -44,6 +46,10 @@
         </span>
       </span>
     </label>
+    <button type="button" class="btn-ghost px-2.5 py-1 text-sm" title="Protect: never list this show in Find space"
+            aria-label="Protect {{ r.title }}" hx-post="{{ url_for('insights.find_space_protect') }}"
+            hx-target="#find-space-list" hx-vals='{"protect": "{{ r.rating_key }}"}'>
+      {{ icon('shield', 'h-4 w-4') }}Protect</button>
     {% if r.plex_url %}
     <a href="{{ r.plex_url }}" target="_blank" rel="noopener noreferrer" class="btn-ghost px-2.5 py-1 text-sm"
        aria-label="Open {{ r.title }} in Plex" title="Open in Plex">
@@ -68,3 +74,24 @@
 {% else %}
 <div class="mt-3 rounded-xl p-6 text-center text-sm text-faint">Nothing matches these rules. Loosen them: fewer months, a smaller minimum, or fewer skips.</div>
 {% endif %}
+
+{% call collapsible('Protected (' ~ protected | length ~ ')', 'find-space-protected', sub='Never listed, whatever the rules', open=False) %}
+{% if protected %}
+<ul class="divide-y divide-border">
+  {% for x in protected %}
+  <li class="flex flex-wrap items-center gap-3 py-2">
+    {{ poster(x.thumb, x.title, 'w-8', 'poster', 150) }}
+    <span class="min-w-0 flex-1">
+      <span class="block truncate font-medium">{{ x.title }}{% if x.year %} <span class="text-muted">({{ x.year }})</span>{% endif %}</span>
+      <span class="block truncate text-xs text-muted">{% if x.is_present %}{{ (x.size_bytes or 0) | filesize }}{% else %}No longer in the library{% endif %} · protected {{ x.created_at | localtime('%d %b %Y') }}</span>
+    </span>
+    <button type="button" class="btn-ghost px-2.5 py-1 text-sm" aria-label="Unprotect {{ x.title }}"
+            hx-post="{{ url_for('insights.find_space_protect') }}" hx-target="#find-space-list"
+            hx-vals='{"unprotect": "{{ x.rating_key }}"}'>Unprotect</button>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="py-3 text-sm text-faint">Nothing protected. Press Protect on a show above to keep it out of Find space for good.</p>
+{% endif %}
+{% endcall %}

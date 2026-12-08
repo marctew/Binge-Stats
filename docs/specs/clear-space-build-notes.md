@@ -32,3 +32,9 @@ How `docs/specs/clear-space.md` was built, and the calls the spec left to the bu
 
 - Ticked rows come first, then the "target reached" line, then up to 20 unticked rows to swap in. A row Marc ticks counts first and the rest is filled from untouched rows in sort order, so ticking one from below moves it up and drops whatever is no longer needed below the line; unticking one moves it down and pulls the next one in.
 - The target and the minimum size are read in the units the page shows sizes in (1 TB = 1024⁴ bytes, as `filesize`), so a 2 TB target reads "2.0 TB", not "1.8 TB".
+
+## Protected shows (8 Dec 2026)
+
+- **Protect** on a Find space row saves the show in `space_protected` (by rating key, with its title kept in case it leaves the library). A protected show is left out of every rule and every rule set: it never appears in the list and can't be queued for deletion (`queue` only takes rows the rules list).
+- The **Protected** list folds away at the bottom of the panel, with each show's size and an Unprotect button. Both buttons re-render the list with the panel's current controls.
+- Protection is Find space's alone: the Stale, Never watched and Barely watched tabs still show protected shows, since they report what isn't watched rather than what to delete.

@@ -120,6 +120,7 @@ def candidates(conn: sqlite3.Connection, p: dict, now: float, health: dict | Non
     req_tvdb, req_tmdb = _requested_recently(conn, now - p["requested_months"] * MONTH_S) \
         if p["skip_requested"] and health["boxoffice"] else (set(), set())
     busy = {r[0] for r in conn.execute("SELECT rating_key FROM clearances WHERE status = 'queued'")}
+    busy |= protected_keys(conn)
     watchers = set(p["skip_watched_by"])
     min_bytes = p["min_gb"] * GB
     out = []
@@ -224,6 +225,40 @@ def find_space(conn: sqlite3.Connection, p: dict, now: float | None = None, *, u
             "by_then": {t: {"count": sum(1 for r in ticked if r["then"] == t),
                             "bytes": sum(r["size_bytes"] for r in ticked if r["then"] == t)} for t in THENS},
             "ticked": ticked}
+
+
+# -- protected shows ---------------------------------------------------------------------------
+# Saved against the show, not a rule set: a protected show never appears in Find space, whatever the rules.
+
+def protected_keys(conn: sqlite3.Connection) -> set[int]:
+    return {r[0] for r in conn.execute("SELECT rating_key FROM space_protected")}
+
+
+def protected(conn: sqlite3.Connection) -> list[dict]:
+    """Protected shows, by title, with their poster and size when the library still has them."""
+    rows = conn.execute(
+        "SELECT p.rating_key, COALESCE(m.title, p.title) AS title, COALESCE(m.year, p.year) AS year, m.thumb, "
+        "COALESCE(m.is_present, 0) AS is_present, p.created_at, "
+        "(SELECT SUM(e.size_bytes) FROM media_items e WHERE e.grandparent_rating_key = p.rating_key "
+        " AND e.type = 'episode' AND e.is_present = 1) AS size_bytes "
+        "FROM space_protected p LEFT JOIN media_items m ON m.rating_key = p.rating_key "
+        "ORDER BY title COLLATE NOCASE").fetchall()
+    return [dict(r) for r in rows]
+
+
+def protect(conn: sqlite3.Connection, rating_key: int, now: float | None = None) -> None:
+    """Protect a show (web process)."""
+    m = conn.execute("SELECT rating_key, tvdb_id, title, year FROM media_items WHERE rating_key = ? AND type = 'show'",
+                     (rating_key,)).fetchone()
+    if m is None:
+        raise Refused("That show isn't in the library.")
+    conn.execute("INSERT OR IGNORE INTO space_protected (rating_key, tvdb_id, title, year, created_at) "
+                 "VALUES (?, ?, ?, ?, ?)", (m["rating_key"], m["tvdb_id"], m["title"], m["year"],
+                                            int(now or time.time())))
+
+
+def unprotect(conn: sqlite3.Connection, rating_key: int) -> None:
+    conn.execute("DELETE FROM space_protected WHERE rating_key = ?", (rating_key,))
 
 
 # -- rule sets -------------------------------------------------------------------------------
