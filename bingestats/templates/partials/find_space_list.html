@@ -27,6 +27,8 @@
   <li class="flex flex-wrap items-center gap-3 py-2.5 {{ 'opacity-60' if not r.ticked }}">
     <input type="hidden" name="shown" value="{{ r.rating_key }}">
     <input type="hidden" name="sig_{{ r.rating_key }}" value="{{ r.sig }}">
+    <input type="hidden" name="was_{{ r.rating_key }}" value="{{ '1' if r.ticked else '0' }}">
+    <input type="hidden" name="set_{{ r.rating_key }}" value="{{ '' if r.chosen is none else ('on' if r.chosen else 'off') }}">
     <label class="flex min-w-0 flex-1 items-center gap-3" {% if r.why_not %}title="{{ r.why_not }}"{% endif %}>
       <input type="checkbox" name="pick" value="{{ r.rating_key }}" class="rounded" {{ 'checked' if r.ticked }} {{ 'disabled' if not r.tickable }}
              aria-label="Delete {{ r.title }}">

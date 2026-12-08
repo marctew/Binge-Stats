@@ -188,7 +188,8 @@ def params(**kw):
 
 def find(conn, **kw):
     unticked = kw.pop("unticked", ())
-    return clear_space.find_space(conn, params(**kw), NOW, unticked=unticked)
+    chosen = kw.pop("chosen", None)
+    return clear_space.find_space(conn, params(**kw), NOW, unticked=unticked, chosen=chosen)
 
 
 def test_find_space_filters(lib):
@@ -227,10 +228,24 @@ def test_find_space_stops_at_the_target_with_twenty_more(lib):
         lib.show(i, f"Show {i:02d}", tvdb=i, seasons={1: 10}, size=10 * GB + i, sonarr={})          # ~100 GB each
     s = find(lib.c, target_tb=0.25, sort="biggest")
     assert s["line_after"] == 2 and s["reached"] and len(s["rows"]) == 3 + 20
-    assert s["count"] == 23 and s["total_bytes"] == sum(r["size_bytes"] for r in s["rows"])
+    # only the rows up to the line are ticked; the twenty below are there to swap in
+    assert [r["ticked"] for r in s["rows"]] == [True] * 3 + [False] * 20
+    assert s["count"] == 3 and s["total_bytes"] == sum(r["size_bytes"] for r in s["rows"][:3])
+    assert [r["rating_key"] for r in s["ticked"]] == [r["rating_key"] for r in s["rows"][:3]]
     first = s["rows"][0]["rating_key"]
     s2 = find(lib.c, target_tb=0.25, sort="biggest", unticked=[first])
     assert s2["line_after"] == 3 and not s2["rows"][0]["ticked"] and len(s2["rows"]) == 4 + 20
+    assert [r["ticked"] for r in s2["rows"][:5]] == [False, True, True, True, False] and s2["count"] == 3
+
+
+def test_a_row_ticked_below_the_line_is_added(lib):
+    for i in range(1, 31):
+        lib.show(i, f"Show {i:02d}", tvdb=i, seasons={1: 10}, size=10 * GB + i, sonarr={})
+    rows = find(lib.c, target_tb=0.25, sort="biggest")["rows"]
+    extra = rows[10]["rating_key"]
+    s = find(lib.c, target_tb=0.25, sort="biggest", chosen={extra: True})
+    assert s["count"] == 4 and extra in {r["rating_key"] for r in s["ticked"]}
+    assert not s["rows"][11]["ticked"]
 
 
 def test_no_target_pages_everything(lib):
@@ -561,6 +576,18 @@ def test_page_panel_list_and_delete(web, app_conn):
     assert "Twenty Four" in cleared and "Working" in cleared
     csv_body = web.get("/insights/library-health.csv?tab=cleared").data.decode()
     assert csv_body.startswith("date,title,seasons") and "Twenty Four" in csv_body
+
+
+def test_ticks_are_remembered_across_re_renders(web, app, app_conn):
+    from bingestats.web import routes_insights
+    with app.test_request_context(method="POST", data={
+            "shown": ["1", "2"], "pick": ["2"], "was_1": "1", "set_1": "", "was_2": "0", "set_2": ""}):
+        assert routes_insights._form_space(app_conn)[2] == {1: False, 2: True}      # both changed by Marc
+    with app.test_request_context(method="POST", data={
+            "shown": ["1", "2"], "pick": ["2"], "was_1": "0", "set_1": "off", "was_2": "1", "set_2": ""}):
+        assert routes_insights._form_space(app_conn)[2] == {1: False}               # 2 untouched, follows the target
+    body = web.post("/insights/library-health/find-space", _space_form(web)).data.decode()
+    assert 'name="was_1" value="1"' in body and 'name="set_1" value=""' in body
 
 
 def test_unticked_rows_are_not_deleted(web, app_conn):

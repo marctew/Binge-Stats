@@ -179,20 +179,25 @@ def candidates(conn: sqlite3.Connection, p: dict, now: float, health: dict | Non
     return out
 
 
-def find_space(conn: sqlite3.Connection, p: dict, now: float | None = None, *, unticked=(), thens: dict | None = None,
-               page: int = 1) -> dict:
-    """The panel's list: candidates in order until the ticked ones reach the target, then 20 more to swap in.
-    With no target, everything that matches, a page at a time."""
+def find_space(conn: sqlite3.Connection, p: dict, now: float | None = None, *, unticked=(), chosen: dict | None = None,
+               thens: dict | None = None, page: int = 1) -> dict:
+    """The panel's list: candidates in order until the ticked ones reach the target, then 20 more to swap in,
+    unticked. `chosen` is rating key -> True/False for the rows Marc ticked or unticked himself; every other row
+    is ticked only while the total is short of the target (or always, with no target), so unticking a row above
+    the line pulls the next one in. With no target, everything that matches, a page at a time."""
     now = now or time.time()
     rows = candidates(conn, p, now)
-    unticked = {int(k) for k in unticked if str(k).isdigit()}
+    chosen = {int(k): bool(v) for k, v in (chosen or {}).items() if str(k).isdigit()}
+    chosen.update({int(k): False for k in unticked if str(k).isdigit()})
     thens = thens or {}
     target = int(p["target_tb"] * TB)
     total = n_ticked = 0
     line_after = None
     shown = []
     for i, r in enumerate(rows):
-        r["ticked"] = r["tickable"] and r["rating_key"] not in unticked
+        choice = chosen.get(r["rating_key"])
+        r["chosen"] = choice
+        r["ticked"] = r["tickable"] and (choice if choice is not None else (not target or total < target))
         if thens.get(r["rating_key"]) in THENS:
             r["then"] = thens[r["rating_key"]]
         if target and line_after is not None and i > line_after + AFTER_TARGET:

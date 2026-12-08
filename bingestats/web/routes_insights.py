@@ -60,8 +60,8 @@ def _space_users(conn):
                         "ORDER BY name COLLATE NOCASE").fetchall()
 
 
-def _space_context(conn, params, rule, *, health=None, unticked=(), thens=None, page=1):
-    space = clear_space.find_space(conn, params, unticked=unticked, thens=thens, page=page)
+def _space_context(conn, params, rule, *, health=None, chosen=None, thens=None, page=1):
+    space = clear_space.find_space(conn, params, chosen=chosen, thens=thens, page=page)
     return {"space": space, "p": params, "rule": rule, "rules": clear_space.rule_sets(conn),
             "modified": bool(rule) and rule["params"] != params, "sorts": clear_space.SORTS,
             "thens": clear_space.THENS, "people": _space_users(conn), "boxoffice": insights.boxoffice_on(conn)}
@@ -77,7 +77,16 @@ def _form_space(conn):
     thens = {int(k[5:]): v for k, v in f.items() if k.startswith("then_") and k[5:].isdigit()}
     sigs = {int(k[4:]): v for k, v in f.items() if k.startswith("sig_") and k[4:].isdigit()}
     page = int(f.get("page") or 1) if (f.get("page") or "1").isdigit() else 1
-    return params, rule, shown - picked, picked, thens, sigs, page
+    # A row's tick is Marc's own once he changes it (it differs from how it was shown, `was_`), and stays his
+    # (`set_`) on later re-renders; untouched rows follow the target.
+    chosen = {}
+    for rk in shown:
+        was, before = f.get(f"was_{rk}"), f.get(f"set_{rk}")
+        if was in ("0", "1") and (rk in picked) != (was == "1"):
+            chosen[rk] = rk in picked
+        elif before in ("on", "off"):
+            chosen[rk] = before == "on"
+    return params, rule, chosen, picked, thens, sigs, page
 
 
 @bp.route("/library-health")
@@ -105,23 +114,23 @@ def library_health_page():
 @bp.route("/library-health/find-space", methods=["POST"])
 def find_space():
     conn = _db()
-    params, rule, unticked, _picked, thens, _sigs, page = _form_space(conn)
+    params, rule, chosen, _picked, thens, _sigs, page = _form_space(conn)
     return render_template("partials/find_space_list.html",
-                           **_space_context(conn, params, rule, unticked=unticked, thens=thens, page=page))
+                           **_space_context(conn, params, rule, chosen=chosen, thens=thens, page=page))
 
 
 @bp.route("/library-health/find-space/review", methods=["POST"])
 def find_space_review():
     conn = _db()
-    params, rule, unticked, _picked, thens, _sigs, page = _form_space(conn)
-    ctx = _space_context(conn, params, rule, unticked=unticked, thens=thens, page=page)
+    params, rule, chosen, _picked, thens, _sigs, page = _form_space(conn)
+    ctx = _space_context(conn, params, rule, chosen=chosen, thens=thens, page=page)
     return render_template("partials/find_space_review.html", **ctx)
 
 
 @bp.route("/library-health/find-space/delete", methods=["POST"])
 def find_space_delete():
     conn = _db()
-    params, rule, _unticked, picked, thens, sigs, _page = _form_space(conn)
+    params, rule, _chosen, picked, thens, sigs, _page = _form_space(conn)
     picks = {rk: thens.get(rk, "") for rk in picked}
     tb = sum(int(sigs.get(rk, "0:0").split(":")[1] or 0) for rk in picks) / clear_space.TB
     reason = f"Find space: {rule['name'] if rule else 'custom rules'} ({tb:.1f} TB)"
