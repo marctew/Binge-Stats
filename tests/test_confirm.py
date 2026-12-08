@@ -1,11 +1,12 @@
 """Settings' API tokens and Webhooks cards ask before Revoke, New secret and Delete (DESIGN-SPEC 7.10):
-the forms keep data-confirm, and the page loads the script that handles it (static/js/app.js)."""
+the forms keep data-confirm, and every page loads Design Uniformity's confirm.js, which handles it
+(copied in by the design updater to static/design/)."""
 import re
 from pathlib import Path
 
 from bingestats.services import api_tokens, webhooks
 
-APP_JS = Path(__file__).resolve().parent.parent / "bingestats" / "static" / "js" / "app.js"
+STATIC = Path(__file__).resolve().parent.parent / "bingestats" / "static"
 
 
 def test_settings_confirms_are_handled(logged_in, app_conn):
@@ -18,10 +19,10 @@ def test_settings_confirms_are_handled(logged_in, app_conn):
     assert any(c.startswith("Give Docket a new secret?") for c in confirms)
     assert "Delete the Docket webhook?" in confirms
 
-    # The handler is in app.js, loaded by base.html on every page, Settings included.
-    assert re.search(r'<script src="/static/js/app\.js[^"]*" defer>', html)
-    js = APP_JS.read_text()
-    assert 'addEventListener("submit"' in js and "dataset.confirm" in js
-    assert "window.confirm(" not in js and not re.search(r"[^.\w]confirm\(", js)
-    # No inline handlers: the page's confirms come only from the delegated listener.
+    # Design Uniformity's confirm.js handles data-confirm, loaded by base.html on every page.
+    assert re.search(r'<script src="/static/design/confirm\.js[^"]*" defer>', html)
+    assert (STATIC / "design" / "confirm.js").is_file()
+    # The stopgap that stood in for it in app.js is gone, so only one handler asks.
+    assert "dataset.confirm" not in (STATIC / "js" / "app.js").read_text()
+    # No inline handlers.
     assert not re.search(r"\sonsubmit=|\sonclick=", html)
