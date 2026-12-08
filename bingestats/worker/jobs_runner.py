@@ -139,6 +139,9 @@ def run_geo(conn, cfg, progress) -> dict:
     return result
 
 
+CLEARED_RESYNC_S = 120      # Plex's scan of a deleted folder, started by Sonarr, gets this long first
+
+
 def schedule_due(conn, now: float | None = None) -> list[int]:
     """Queue scheduled jobs that are due. Called from the worker loop."""
     now = now or time.time()
@@ -167,7 +170,12 @@ def schedule_due(conn, now: float | None = None) -> list[int]:
     if conn.execute("SELECT 1 FROM servers LIMIT 1").fetchone() is None:
         return queued
     every = max(1, int(settings.get(conn, "library.sync_h"))) * 3600
-    if now - (settings.get(conn, "library.last_sync_at") or 0) >= every:
+    last_sync = settings.get(conn, "library.last_sync_at") or 0
+    # After a deletion through Find space, read the library again once Plex has scanned (Sonarr's Plex
+    # connection tells it), so the deleted shows and seasons drop out of Binge too.
+    last_clear = conn.execute("SELECT MAX(cleared_at) FROM clearances WHERE status = 'done'").fetchone()[0]
+    cleared_since = last_clear and last_clear >= last_sync and now - last_clear >= CLEARED_RESYNC_S
+    if now - last_sync >= every or cleared_since:
         queued.append(jobs.ensure(conn, "library_sync"))
     if now - (settings.get(conn, "users.last_sync_at") or 0) >= every:
         queued.append(jobs.ensure(conn, "user_sync"))

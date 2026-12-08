@@ -21,3 +21,9 @@ How `docs/specs/clear-space.md` was built, and the calls the spec left to the bu
 - **Restart part-way:** at start-up an unfinished clear-space batch is finished, with items that never ran marked "nothing was touched" and one that was running marked with the step it reached.
 - **Sonarr calls** (`clients/sonarr.py`): `GET /episode?seriesId=`, `GET /episodefile?seriesId=`, `PUT /episode/monitor` (`{"episodeIds", "monitored"}`, 500 at a time), `PUT /series/{id}`, `DELETE /episodefile/bulk` (`{"episodeFileIds"}`), and the existing `DELETE /series/{id}?deleteFiles=true`. To be checked against the live Sonarr v4 (`docs/verification.md`).
 - **Migration 012** adds `batches.kind`, `done`, `failed` and `finished_at`.
+
+## After a deletion (8 Dec 2026)
+
+- **Plex** is told by Sonarr itself: its Connect → Plex Media Server entry has "Update library" on series delete and episode file delete, and Plex rescans the show's folder. Checked on the first trials: both whole shows were gone from Plex and Such Brave Girls had only S2 within minutes. Binge still writes nothing to Plex.
+- **Binge** queues a library sync two minutes (`CLEARED_RESYNC_S`) after the last item was cleared, once per deletion (`schedule_due`), so the shows drop out of Library health and the rest of the app without waiting for the scheduled sync.
+- **Box Office** forgets its copy of Sonarr's library as soon as a batch has deleted anything and reads Plex's again 90 seconds later.
