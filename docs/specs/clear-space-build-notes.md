@@ -37,4 +37,4 @@ How `docs/specs/clear-space.md` was built, and the calls the spec left to the bu
 
 - **Protect** on a Find space row saves the show in `space_protected` (by rating key, with its title kept in case it leaves the library). A protected show is left out of every rule and every rule set: it never appears in the list and can't be queued for deletion (`queue` only takes rows the rules list).
 - The **Protected** list folds away at the bottom of the panel, with each show's size and an Unprotect button. Both buttons re-render the list with the panel's current controls.
-- Protection is Find space's alone: the Stale, Never watched and Barely watched tabs still show protected shows, since they report what isn't watched rather than what to delete.
+- The **Stale** tab has the same button (Protect / Protected) on each show, so a show can be protected without it being in Find space's list first; pressing it re-renders Find space's list above. Protection is Find space's alone: the Stale, Never watched and Barely watched tabs still list protected shows, since they report what isn't watched rather than what to delete.

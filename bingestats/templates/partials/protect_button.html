@@ -1,0 +1,11 @@
+{# Protect / unprotect one show from Find space (saved against the show). Swaps itself after the POST. #}
+{% from "macros/icons.html" import icon %}
+<form method="post" action="{{ url_for('insights.protect_toggle', rating_key=rating_key) }}"
+      hx-post="{{ url_for('insights.protect_toggle', rating_key=rating_key) }}" hx-swap="outerHTML" class="inline-flex shrink-0">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="next" value="{{ request.full_path if request.method == 'GET' else '' }}">
+  <button class="btn-ghost px-2.5 py-1 text-sm {{ 'text-accent' if protected }}" aria-pressed="{{ 'true' if protected else 'false' }}"
+          aria-label="{{ ('Unprotect ' if protected else 'Protect ') ~ title }}"
+          title="{{ 'Protected: never listed in Find space. Press to unprotect.' if protected else 'Protect: never list this show in Find space' }}">
+    {{ icon('shield', 'h-4 w-4') }}{{ 'Protected' if protected else 'Protect' }}</button>
+</form>
