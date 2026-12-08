@@ -45,9 +45,15 @@ def test_pin_and_unpin(api):
     assert pins.pinned(conn, ALEX) == set()
 
 
-def test_schedule_next_arrivals_lists(api):
+def test_schedule_next_arrivals_lists(api, monkeypatch):
+    from types import SimpleNamespace
+
+    from bingestats.services import pin_api as pin_api_svc
+    from tests.test_pins import NOW
     c, ro, _rw, conn = api
-    sch = c.get("/api/v1/pins/schedule?days=60&back=30", headers=ro).get_json()["episodes"]
+    with monkeypatch.context() as m:          # the fixture's episodes air around NOW; back is capped at 30 days
+        m.setattr(pin_api_svc, "time", SimpleNamespace(time=lambda: NOW))
+        sch = c.get("/api/v1/pins/schedule?days=60&back=30", headers=ro).get_json()["episodes"]
     assert sch and {"code", "air_at", "air_local", "state", "label", "stalled"} <= set(sch[0])
     nxt = c.get("/api/v1/pins/next", headers=ro).get_json()["next"]
     assert nxt is None or nxt["air_at"] >= int(time.time()) - 86400
