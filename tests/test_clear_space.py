@@ -231,21 +231,38 @@ def test_find_space_stops_at_the_target_with_twenty_more(lib):
     # only the rows up to the line are ticked; the twenty below are there to swap in
     assert [r["ticked"] for r in s["rows"]] == [True] * 3 + [False] * 20
     assert s["count"] == 3 and s["total_bytes"] == sum(r["size_bytes"] for r in s["rows"][:3])
-    assert [r["rating_key"] for r in s["ticked"]] == [r["rating_key"] for r in s["rows"][:3]]
-    first = s["rows"][0]["rating_key"]
-    s2 = find(lib.c, target_tb=0.25, sort="biggest", unticked=[first])
-    assert s2["line_after"] == 3 and not s2["rows"][0]["ticked"] and len(s2["rows"]) == 4 + 20
-    assert [r["ticked"] for r in s2["rows"][:5]] == [False, True, True, True, False] and s2["count"] == 3
+    order = [r["rating_key"] for r in s["rows"]]
+    # unticking a row moves it below the line and pulls the next one in
+    s2 = find(lib.c, target_tb=0.25, sort="biggest", unticked=[order[0]])
+    keys = [r["rating_key"] for r in s2["rows"]]
+    assert keys[:3] == order[1:4] and s2["line_after"] == 2 and keys[3] == order[0] and not s2["rows"][3]["ticked"]
+    assert s2["count"] == 3 and len(s2["rows"]) == 3 + 20
 
 
-def test_a_row_ticked_below_the_line_is_added(lib):
+def test_a_row_ticked_below_the_line_moves_up_and_swaps_one_out(lib):
     for i in range(1, 31):
         lib.show(i, f"Show {i:02d}", tvdb=i, seasons={1: 10}, size=10 * GB + i, sonarr={})
-    rows = find(lib.c, target_tb=0.25, sort="biggest")["rows"]
-    extra = rows[10]["rating_key"]
+    order = [r["rating_key"] for r in find(lib.c, target_tb=0.25, sort="biggest")["rows"]]
+    extra = order[10]
     s = find(lib.c, target_tb=0.25, sort="biggest", chosen={extra: True})
-    assert s["count"] == 4 and extra in {r["rating_key"] for r in s["ticked"]}
-    assert not s["rows"][11]["ticked"]
+    keys = [r["rating_key"] for r in s["rows"]]
+    # it counts first, so the third untouched row is no longer needed and drops below the line
+    assert keys[:3] == [order[0], order[1], extra] and s["line_after"] == 2 and s["count"] == 3
+    assert keys[3] == order[2] and not s["rows"][3]["ticked"]
+    # ticking more than the target needs keeps them all, and nothing untouched is ticked
+    s = find(lib.c, target_tb=0.25, sort="biggest", chosen={order[10]: True, order[11]: True, order[12]: True})
+    assert {r["rating_key"] for r in s["ticked"]} == {order[10], order[11], order[12]} and s["line_after"] == 2
+
+
+def test_short_of_the_target_lists_everything(lib):
+    lib.show(1, "Only one", tvdb=1, seasons={1: 10}, sonarr={})
+    lib.show(2, "No Sonarr", seasons={1: 10})
+    s = find(lib.c, target_tb=5, sort="biggest")
+    assert not s["reached"] and s["line_after"] is None and s["count"] == 1 and len(s["rows"]) == 2
+
+
+def test_target_is_in_the_units_sizes_are_shown_in(lib):
+    assert clear_space.TB == 1024 ** 4 and clear_space.GB == 1024 ** 3
 
 
 def test_no_target_pages_everything(lib):
