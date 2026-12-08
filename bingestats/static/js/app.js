@@ -128,3 +128,78 @@ document.addEventListener("toggle", (e) => {
 }, true);
 document.addEventListener("DOMContentLoaded", restoreSections);
 document.addEventListener("htmx:afterSwap", restoreSections);
+
+// data-confirm on a plain form (or on one of its buttons) asks first, in the inline popover of
+// DESIGN-SPEC 7.10, not a browser alert box. The API tokens and Webhooks cards' Revoke, New secret
+// and Delete rely on it. Other apps get this from Design Uniformity's js/confirm.js, which Binge's
+// updater doesn't copy, so this is the same behaviour on the same .confirm styles. If confirm.js is
+// ever loaded (it defines window.duConfirm), it handles the submit and this stands aside.
+(() => {
+  let open = null;
+  function close(answer) {
+    if (!open) return;
+    const o = open;
+    open = null;
+    o.pop.remove();
+    o.button.setAttribute("aria-expanded", "false");
+    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("click", onOutside, true);
+    o.button.focus({ preventScroll: true });
+    if (answer) o.yes();
+  }
+  function onKey(e) { if (e.key === "Escape") close(false); }
+  function onOutside(e) { if (open && !open.wrap.contains(e.target)) close(false); }
+
+  function ask(button, question, yesLabel, yes) {
+    close(false);
+    let wrap = button.parentNode;
+    if (!wrap.classList.contains("confirm-wrap")) {
+      wrap = document.createElement("span");
+      wrap.className = "confirm-wrap";
+      button.parentNode.insertBefore(wrap, button);
+      wrap.appendChild(button);
+    }
+    const pop = document.createElement("span");
+    pop.className = "confirm";
+    pop.setAttribute("role", "dialog");
+    const text = document.createElement("span");
+    text.className = "block";
+    text.textContent = question;
+    const actions = document.createElement("span");
+    actions.className = "confirm-actions";
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "btn-ghost";
+    no.textContent = "Cancel";
+    const go = document.createElement("button");
+    go.type = "button";
+    go.className = "btn-danger";
+    go.textContent = yesLabel || button.textContent.trim() || "Yes";
+    no.addEventListener("click", () => close(false));
+    go.addEventListener("click", () => close(true));
+    actions.append(no, go);
+    pop.append(text, actions);
+    wrap.appendChild(pop);
+    button.setAttribute("aria-expanded", "true");
+    open = { pop, button, wrap, yes };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("click", onOutside, true);
+    go.focus();
+  }
+
+  document.addEventListener("submit", (e) => {
+    if (window.duConfirm) return;
+    const form = e.target;
+    const button = e.submitter || form.querySelector("button[type=submit], button:not([type]), input[type=submit]");
+    const question = (button && button.dataset.confirm) || form.dataset.confirm;
+    if (!question) return;
+    if (form.dataset.confirmed) { delete form.dataset.confirmed; return; }
+    e.preventDefault();
+    if (!button) return;
+    ask(button, question, button.dataset.confirmYes || form.dataset.confirmYes, () => {
+      form.dataset.confirmed = "1";
+      if (form.requestSubmit) form.requestSubmit(button.form === form && button.type === "submit" ? button : undefined);
+      else form.submit();
+    });
+  }, true);
+})();
