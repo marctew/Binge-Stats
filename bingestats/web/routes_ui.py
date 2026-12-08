@@ -7,6 +7,7 @@ from flask import (Blueprint, Response, abort, current_app, flash, jsonify, redi
 from ..arr.client import ArrError
 from ..plex.client import PlexError
 from ..services import tmdb
+from ..services import sso
 from ..services import (accounts, activity, alerts, api_audit, api_tokens, arr, backups, binges, completion, geo, history, homeassistant, jobs,
                         events, libraries, plex_setup, settings, stats, webhooks, wrapped)
 
@@ -408,7 +409,8 @@ def _render_settings(conn, *, new_token=None, new_token_name=None, new_webhook_s
                            backup_last=settings.get(conn, "backup.last_run_at"), arr_apps=arr.view(conn),
                            tmdb=tmdb.view(conn), plex_users=_plex_users_view(conn),
                            sab_categories=settings.get(conn, "sabnzbd.categories"),
-                           sab_allow_moves=settings.get(conn, "sabnzbd.allow_moves"), bo=_boxoffice_view(conn))
+                           sab_allow_moves=settings.get(conn, "sabnzbd.allow_moves"), bo=_boxoffice_view(conn),
+                           sso_linked=bool(sso.subs(conn)))
 
 
 def _boxoffice_view(conn):

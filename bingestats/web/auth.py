@@ -8,10 +8,12 @@ import time
 from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
                    session, url_for)
 
-from .. import du_api
+from urllib.parse import urlsplit
+
+from .. import du_api, du_auth
 from ..services import accounts
 from ..services import auth as auth_svc
-from ..services import lockout
+from ..services import lockout, sso
 
 bp = Blueprint("auth", __name__)
 
@@ -33,14 +35,20 @@ def csrf_token() -> str:
     return tok
 
 
-def _check_csrf() -> None:
+def csrf_ok() -> bool:
     sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token") or ""
-    if not sent or not hmac.compare_digest(sent, session.get("csrf", "")):
+    want = session.get("csrf") or ""
+    return bool(sent) and bool(want) and hmac.compare_digest(sent.encode(), want.encode())  # bytes: str needs ASCII
+
+
+def _check_csrf() -> None:
+    if not csrf_ok():
         abort(400, "Your session expired. Reload the page and try again.")
 
 
 def install(app) -> None:
     app.jinja_env.globals["csrf_token"] = csrf_token
+    _install_sso(app)
 
     @app.before_request
     def _gate():
@@ -52,6 +60,8 @@ def install(app) -> None:
             if ep in ("auth.setup_admin", "static", "favicon"):
                 return None
             return redirect(url_for("auth.setup_admin"))
+        if ep in du_auth.OPEN_ENDPOINTS:
+            return None  # /auth/sso checks its own CSRF token, the callback its own state
         if ep in PUBLIC:
             if request.method not in SAFE_METHODS:
                 _check_csrf()
@@ -103,9 +113,40 @@ def _viewer_gate(conn, ep: str):
 
 
 def _safe_next(target: str | None) -> str:
-    if target and target.startswith("/") and not target.startswith("//"):
-        return target
+    """A path on this site, else the home page. Control characters and backslashes are refused outright:
+    browsers strip tabs and newlines, so "/<tab>/evil.example" would become "//evil.example" (APP-STANDARD 14)."""
+    if target and not any(ord(c) < 32 or ord(c) == 127 or c == "\\" for c in target):
+        try:
+            parts = urlsplit(target)
+        except ValueError:
+            parts = None
+        if parts and not parts.scheme and not parts.netloc and target.startswith("/") and not target.startswith("//"):
+            return target
     return url_for("ui.index")
+
+
+# -- Pocket ID (APP-STANDARD 14): the admin only, as a single-password app -------------------------
+
+def _install_sso(app) -> None:
+    def current():
+        conn = app.get_db()
+        return sso.owner(conn) if admin_session_valid(conn) else None   # a viewer or nobody: None
+
+    du_auth.init_sso(
+        app, prefix="BINGE", app_name="Binge Stats",
+        find=lambda sub: sso.find(app.get_db(), sub),
+        link=lambda _person, sub: sso.link(app.get_db(), sub),
+        sign_in=lambda _person: sign_in_admin(app.get_db()),
+        current=current, csrf_ok=csrf_ok, login_endpoint="auth.login",
+        settings_endpoint="ui.settings_page", safe_next=_safe_next)
+
+
+@bp.route("/settings/sso/unlink", methods=["POST"])
+def sso_unlink():
+    """Forget every linked Pocket ID account (admin only: the gate keeps viewers out)."""
+    sso.unlink_all(current_app.get_db())
+    flash("Pocket ID unlinked. Sign in with your password.", "ok")
+    return redirect(url_for("ui.settings_page") + "#pocket-id")
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -140,8 +181,9 @@ def login():
 
 @bp.route("/logout", methods=["POST"])
 def logout():
+    url = du_auth.end_session_url(url_for("auth.login", _external=True))  # before clearing: it reads the session
     session.clear()
-    return redirect(url_for("auth.login"))
+    return redirect(url or url_for("auth.login"))
 
 
 @bp.route("/setup", methods=["GET", "POST"])

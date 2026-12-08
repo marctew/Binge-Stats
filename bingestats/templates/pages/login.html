@@ -1,12 +1,27 @@
 {% extends "auth_base.html" %}
+{% from "macros/icons.html" import icon %}
 {% block title %}Sign in · Binge Stats{% endblock %}
 {% block card %}
 <h1 class="text-xl font-semibold">Welcome back</h1>
 <p class="mt-1 text-sm text-muted">Sign in to see what's playing.</p>
-<form method="post" class="mt-6 space-y-4">
+{#- Pocket ID (APP-STANDARD 14), in Binge's Tailwind: the same form as Design Uniformity's sso_button.html. -#}
+{%- set sso_on = sso_enabled is defined and sso_enabled() %}
+{%- if sso_on %}
+{%- set msg = sso_message() %}
+{%- if msg %}
+<div class="mt-4 rounded-2xl border px-4 py-3 text-sm {{ 'border-danger/30 bg-danger/10' if msg.tone == 'danger' else 'border-play/30 bg-play/10' }}" role="{{ 'alert' if msg.tone == 'danger' else 'status' }}">{{ msg.text }}</div>
+{%- endif %}
+<form method="post" action="{{ url_for('du_auth.start') }}" class="mt-6" data-sso>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div><label class="label" for="username">Username</label><input id="username" name="username" class="input" autocomplete="username" autofocus required></div>
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <button class="btn-primary w-full">{{ icon('shield', 'h-4 w-4') }} Sign in with Pocket ID</button>
+</form>
+<div class="mt-4 text-center text-xs text-muted">or with your password</div>
+{%- endif %}
+<form method="post" class="{{ 'mt-4' if sso_on else 'mt-6' }} space-y-4">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div><label class="label" for="username">Username</label><input id="username" name="username" class="input" autocomplete="username"{% if not sso_on %} autofocus{% endif %} required></div>
   <div><label class="label" for="password">Password</label><input id="password" name="password" type="password" class="input" autocomplete="current-password" required></div>
-  <button class="btn-primary w-full">Sign in</button>
+  <button class="{{ 'btn-ghost' if sso_on else 'btn-primary' }} w-full">Sign in</button>
 </form>
 {% endblock %}

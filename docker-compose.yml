@@ -10,6 +10,9 @@ services:
     command: web
     ports: ["8181:8181"]
     volumes: ["./data:/data"]
+    env_file:   # Pocket ID sign-in: BINGE_OIDC_* (APP-STANDARD 14), written by pocketid_inbox.py; see docker/binge-stats.env.example
+      - path: /etc/binge-stats.env
+        required: false
     environment:
       TZ: Europe/London
       PUID: "1000"
