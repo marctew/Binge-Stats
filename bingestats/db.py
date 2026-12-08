@@ -509,7 +509,17 @@ CREATE INDEX clearances_rk ON clearances(rating_key);
                      (name, _json.dumps(params), now, now))
 
 
-MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15, _m16]
+def _m17(conn: sqlite3.Connection) -> None:
+    """Find space: shows Marc has protected, left out of every rule (web)."""
+    _run_script_in_tx(conn, """
+CREATE TABLE space_protected (
+  rating_key INTEGER PRIMARY KEY, tvdb_id INTEGER, title TEXT NOT NULL, year INTEGER,
+  created_at INTEGER NOT NULL
+);
+""")
+
+
+MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15, _m16, _m17]
 LATEST = len(MIGRATIONS)
 
 
