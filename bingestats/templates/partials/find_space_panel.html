@@ -23,7 +23,7 @@
   <form id="fs-form" method="post" x-show="open" class="mt-4"
         @keydown.enter="if ($event.target.tagName === 'INPUT') $event.preventDefault()"
         hx-post="{{ url_for('insights.find_space') }}" hx-target="#find-space-list" hx-swap="innerHTML"
-        hx-trigger="change, input changed delay:600ms from:.fs-num">
+        hx-trigger="change, input changed delay:600ms from:.fs-num, find-space-refresh from:body">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="form" value="1">
     <input type="hidden" name="rule_id" value="{{ rule.id if rule else '' }}">

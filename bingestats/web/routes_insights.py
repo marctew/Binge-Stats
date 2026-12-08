@@ -1,7 +1,7 @@
 """Insights pages (SPEC.md sections 11 and 12): binges, transcodes, library health."""
 from __future__ import annotations
 
-from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, current_app, flash, make_response, redirect, render_template, request, url_for
 
 from ..services import arr, binges, clear_space, collection, insights, playback, stats
 
@@ -112,7 +112,34 @@ def library_health_page():
         params = rule["params"] if rule else clear_space.parse({})
         ctx = _space_context(conn, params, rule)
     return render_template("pages/insights_health.html", data=data, tab=tab, tabs=insights.TABS, libs=libs,
-                           library_id=library_id, kind=kind, rows=rows[:100], total_rows=len(rows), **ctx)
+                           library_id=library_id, kind=kind, rows=rows[:100], total_rows=len(rows),
+                           protected_keys=clear_space.protected_keys(conn), **ctx)
+
+
+@bp.route("/library-health/protect/<int:rating_key>", methods=["POST"])
+def protect_toggle(rating_key: int):
+    """Protect or unprotect a show from Find space (the Stale tab's button)."""
+    conn = _db()
+    now_protected = rating_key not in clear_space.protected_keys(conn)
+    try:
+        if now_protected:
+            clear_space.protect(conn, rating_key)
+        else:
+            clear_space.unprotect(conn, rating_key)
+    except clear_space.Refused as e:
+        if request.headers.get("HX-Request"):
+            return str(e), 404
+        flash(str(e), "error")
+        now_protected = False
+    row = conn.execute("SELECT title FROM media_items WHERE rating_key = ?", (rating_key,)).fetchone()
+    if request.headers.get("HX-Request"):
+        resp = make_response(render_template("partials/protect_button.html", rating_key=rating_key,
+                                             protected=now_protected, title=row["title"] if row else ""))
+        resp.headers["HX-Trigger"] = "find-space-refresh"         # the panel above re-renders its list
+        return resp
+    nxt = request.form.get("next") or ""
+    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//")
+                    else url_for("insights.library_health_page", tab="stale"))
 
 
 @bp.route("/library-health/find-space", methods=["POST"])

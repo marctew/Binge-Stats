@@ -669,6 +669,24 @@ def test_protect_and_unprotect_from_the_panel(web, app_conn):
     assert app_conn.execute("SELECT COUNT(*) FROM space_protected").fetchone()[0] == 0
 
 
+def test_protect_from_the_stale_tab(web, app_conn):
+    page = web.get("/insights/library-health?type=show&tab=stale").data.decode()
+    assert 'aria-label="Protect Twenty Four"' in page
+    assert 'aria-label="Protect' not in web.get("/insights/library-health?type=movie&tab=stale").data.decode()
+    r = web.post("/insights/library-health/protect/1", {}, headers={"HX-Request": "true"})
+    assert r.status_code == 200 and r.headers["HX-Trigger"] == "find-space-refresh"
+    assert 'aria-label="Unprotect Twenty Four"' in r.data.decode() and 'aria-pressed="true"' in r.data.decode()
+    assert app_conn.execute("SELECT COUNT(*) FROM space_protected").fetchone()[0] == 1
+    page = web.get("/insights/library-health?type=show&tab=stale").data.decode()
+    assert 'aria-label="Unprotect Twenty Four"' in page and "Protected (1)" in page
+    r = web.post("/insights/library-health/protect/1", {"next": "/insights/library-health?tab=stale"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/insights/library-health?tab=stale")
+    assert app_conn.execute("SELECT COUNT(*) FROM space_protected").fetchone()[0] == 0
+    r = web.post("/insights/library-health/protect/1", {"next": "//evil.example"})
+    assert "evil" not in r.headers["Location"]
+    assert web.post("/insights/library-health/protect/424242", {}, headers={"HX-Request": "true"}).status_code == 404
+
+
 def test_unticked_rows_are_not_deleted(web, app_conn):
     form = _space_form(web, shown=["1"], then_1="not_wanted", sig_1="x")
     r = web.post("/insights/library-health/find-space/delete", form)
