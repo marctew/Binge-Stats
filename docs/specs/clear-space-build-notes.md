@@ -27,3 +27,8 @@ How `docs/specs/clear-space.md` was built, and the calls the spec left to the bu
 - **Plex** is told by Sonarr itself: its Connect → Plex Media Server entry has "Update library" on series delete and episode file delete, and Plex rescans the show's folder. Checked on the first trials: both whole shows were gone from Plex and Such Brave Girls had only S2 within minutes. Binge still writes nothing to Plex.
 - **Binge** queues a library sync two minutes (`CLEARED_RESYNC_S`) after the last item was cleared, once per deletion (`schedule_due`), so the shows drop out of Library health and the rest of the app without waiting for the scheduled sync.
 - **Box Office** forgets its copy of Sonarr's library as soon as a batch has deleted anything and reads Plex's again 90 seconds later.
+
+## The list and the target (8 Dec 2026, after first use)
+
+- Ticked rows come first, then the "target reached" line, then up to 20 unticked rows to swap in. A row Marc ticks counts first and the rest is filled from untouched rows in sort order, so ticking one from below moves it up and drops whatever is no longer needed below the line; unticking one moves it down and pulls the next one in.
+- The target and the minimum size are read in the units the page shows sizes in (1 TB = 1024⁴ bytes, as `filesize`), so a 2 TB target reads "2.0 TB", not "1.8 TB".

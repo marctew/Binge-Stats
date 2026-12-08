@@ -13,8 +13,8 @@ import time
 from . import insights, jobs
 
 MONTH_S = insights.MONTH_S
-TB = 1000 ** 4
-GB = 1000 ** 3
+TB = 1024 ** 4               # the units every size in Binge is shown in (filters.filesize)
+GB = 1024 ** 3
 PAGE = 100
 AFTER_TARGET = 20
 SORTS = {"oldest": "Oldest last watched", "biggest": "Biggest", "least": "Least watched (share)",
@@ -181,43 +181,45 @@ def candidates(conn: sqlite3.Connection, p: dict, now: float, health: dict | Non
 
 def find_space(conn: sqlite3.Connection, p: dict, now: float | None = None, *, unticked=(), chosen: dict | None = None,
                thens: dict | None = None, page: int = 1) -> dict:
-    """The panel's list: candidates in order until the ticked ones reach the target, then 20 more to swap in,
-    unticked. `chosen` is rating key -> True/False for the rows Marc ticked or unticked himself; every other row
-    is ticked only while the total is short of the target (or always, with no target), so unticking a row above
-    the line pulls the next one in. With no target, everything that matches, a page at a time."""
+    """The panel's list. With a target: the ticked rows first, then a "target reached" line, then up to 20 more
+    to swap in, unticked. `chosen` is rating key -> True/False for rows Marc ticked or unticked himself. The rows
+    he ticked count first; the rest are filled from the untouched rows, in sort order, until the total reaches
+    the target. So ticking a row from below the line moves it up and swaps out what's no longer needed, and
+    unticking one moves it down and pulls the next one in. With no target, everything that matches (less what he
+    unticked), a page at a time."""
     now = now or time.time()
     rows = candidates(conn, p, now)
     chosen = {int(k): bool(v) for k, v in (chosen or {}).items() if str(k).isdigit()}
     chosen.update({int(k): False for k in unticked if str(k).isdigit()})
     thens = thens or {}
     target = int(p["target_tb"] * TB)
-    total = n_ticked = 0
-    line_after = None
-    shown = []
-    for i, r in enumerate(rows):
-        choice = chosen.get(r["rating_key"])
-        r["chosen"] = choice
-        r["ticked"] = r["tickable"] and (choice if choice is not None else (not target or total < target))
+    for r in rows:
+        r["chosen"] = chosen.get(r["rating_key"]) if r["tickable"] else None
         if thens.get(r["rating_key"]) in THENS:
             r["then"] = thens[r["rating_key"]]
-        if target and line_after is not None and i > line_after + AFTER_TARGET:
-            break
-        shown.append(r)
-        if r["ticked"]:
-            total += r["size_bytes"]
-            n_ticked += 1
-        if target and line_after is None and total >= target:
-            line_after = i
+    total = sum(r["size_bytes"] for r in rows if r["chosen"])
+    for r in rows:
+        if r["chosen"] is not None:
+            r["ticked"] = r["chosen"]
+        else:
+            r["ticked"] = r["tickable"] and (not target or total < target)
+            if r["ticked"]:
+                total += r["size_bytes"]
+    ticked = [r for r in rows if r["ticked"]]
     pages = 1
-    if not target:
-        pages = max(1, -(-len(shown) // PAGE))
-        page = max(1, min(page, pages))
-        visible = shown[(page - 1) * PAGE: page * PAGE]
+    line_after = None
+    if target:
+        rest = [r for r in rows if not r["ticked"]]
+        reached = total >= target
+        if reached:
+            line_after = len(ticked) - 1
+        visible = ticked + rest[:AFTER_TARGET] if reached else ticked + rest
     else:
-        visible = shown
-    ticked = [r for r in shown if r["ticked"]]
+        pages = max(1, -(-len(rows) // PAGE))
+        page = max(1, min(page, pages))
+        visible = rows[(page - 1) * PAGE: page * PAGE]
     return {"params": p, "rows": visible, "line_after": line_after, "reached": line_after is not None,
-            "target_bytes": target, "total_bytes": total, "count": n_ticked, "matches": len(rows),
+            "target_bytes": target, "total_bytes": total, "count": len(ticked), "matches": len(rows),
             "page": page, "pages": pages,
             "by_then": {t: {"count": sum(1 for r in ticked if r["then"] == t),
                             "bytes": sum(r["size_bytes"] for r in ticked if r["then"] == t)} for t in THENS},
