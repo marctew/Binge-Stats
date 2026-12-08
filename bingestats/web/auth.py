@@ -8,8 +8,10 @@ import time
 from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
                    session, url_for)
 
+from .. import du_api
 from ..services import accounts
 from ..services import auth as auth_svc
+from ..services import lockout
 
 bp = Blueprint("auth", __name__)
 
@@ -20,6 +22,7 @@ PUBLIC = {"auth.login", "auth.setup_admin", "static", "favicon", "wrapped.public
 VIEWER_ENDPOINTS = {"auth.logout", "img.plex_image", "img.arr_poster"}  # arr: posters for pinned shows not yet in Plex
 VIEWER_PREFIXES = ("me.",)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+FAIL_DELAY_S = 1.0  # a wrong password waits this long before answering (APP-STANDARD 4)
 
 
 def csrf_token() -> str:
@@ -55,6 +58,9 @@ def install(app) -> None:
             return None
         if session.get("viewer"):
             return _viewer_gate(conn, ep)
+        if session.get("admin") and not admin_session_valid(conn):
+            session.clear()
+            flash("Your session has ended. Sign in again.", "error")
         if not session.get("admin"):
             if request.headers.get("HX-Request"):
                 return "", 401, {"HX-Redirect": url_for("auth.login")}
@@ -62,6 +68,21 @@ def install(app) -> None:
         if request.method not in SAFE_METHODS:
             _check_csrf()
         return None
+
+
+def admin_session_valid(conn) -> bool:
+    """Signed in as the admin, at the admin's current generation (a password change ends older sessions)."""
+    gen = session.get("admin_gen")
+    return bool(session.get("admin")) and gen is not None and gen == auth_svc.generation(conn)
+
+
+def sign_in_admin(conn) -> None:
+    """What a right admin password does; the one place an admin session starts."""
+    session.clear()
+    session.permanent = True
+    session["admin"] = True
+    session["admin_gen"] = auth_svc.generation(conn)
+    csrf_token()
 
 
 def _viewer_gate(conn, ep: str):
@@ -92,14 +113,18 @@ def login():
     conn = current_app.get_db()
     if request.method == "POST":
         username, password = request.form.get("username", ""), request.form.get("password", "")
+        keys = lockout.keys(du_api.client_address(), username)
+        wait = lockout.wait_s(conn, keys)
+        if wait:
+            flash(lockout.describe(wait), "error")
+            return render_template("pages/login.html", next=request.args.get("next")), 429
         if auth_svc.check_login(conn, username, password):
-            session.clear()
-            session.permanent = True
-            session["admin"] = True
-            csrf_token()
+            lockout.succeeded(conn, keys)
+            sign_in_admin(conn)
             return redirect(_safe_next(request.args.get("next")))
         login = accounts.check(conn, username, password)
         if login is not None:
+            lockout.succeeded(conn, keys)
             session.clear()
             session.permanent = True
             session["viewer"] = login["user_id"]
@@ -107,7 +132,8 @@ def login():
             csrf_token()
             nxt = request.args.get("next") or ""
             return redirect(nxt if nxt.startswith("/me") else url_for("me.home"))
-        time.sleep(0.5)
+        lockout.failed(conn, keys)
+        time.sleep(FAIL_DELAY_S)
         flash("Wrong username or password", "error")
     return render_template("pages/login.html", next=request.args.get("next"))
 
@@ -135,9 +161,6 @@ def setup_admin():
             except ValueError as e:
                 error = str(e)
             else:
-                session.clear()
-                session.permanent = True
-                session["admin"] = True
-                csrf_token()
+                sign_in_admin(conn)
                 return redirect(url_for("ui.setup_plex"))
     return render_template("pages/setup_admin.html", error=error, step=1)

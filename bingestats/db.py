@@ -519,7 +519,18 @@ CREATE TABLE space_protected (
 """)
 
 
-MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15, _m16, _m17]
+def _m18(conn: sqlite3.Connection) -> None:
+    """Sign-in to APP-STANDARD 4 and 9 (Design Uniformity sso-rollout/binge-stats.md, part A): the admin's generation, bumped by a password
+    change so every other admin session ends, and the login lockout, shared by the web workers (web)."""
+    _run_script_in_tx(conn, """
+ALTER TABLE admin ADD COLUMN generation INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE login_lockout (
+  key TEXT PRIMARY KEY, failures INTEGER NOT NULL, first_at INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0
+);
+""")
+
+
+MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15, _m16, _m17, _m18]
 LATEST = len(MIGRATIONS)
 
 

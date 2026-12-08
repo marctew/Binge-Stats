@@ -13,7 +13,9 @@ def admin_exists(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM admin WHERE id = 1").fetchone() is not None
 
 
-def set_admin(conn: sqlite3.Connection, username: str, password: str) -> None:
+def set_admin(conn: sqlite3.Connection, username: str, password: str) -> int:
+    """Create the admin, or change their username and password. A change bumps the generation, which ends
+    every admin session (web/auth.py); returns the new one so the session making the change can stay."""
     username = username.strip()
     if not username:
         raise ValueError("Username is required")
@@ -21,9 +23,17 @@ def set_admin(conn: sqlite3.Connection, username: str, password: str) -> None:
         raise ValueError(f"Password must be at least {MIN_PASSWORD} characters")
     conn.execute(
         "INSERT INTO admin (id, username, password_hash, created_at) VALUES (1, ?, ?, ?) "
-        "ON CONFLICT(id) DO UPDATE SET username = excluded.username, password_hash = excluded.password_hash",
+        "ON CONFLICT(id) DO UPDATE SET username = excluded.username, password_hash = excluded.password_hash, "
+        "generation = admin.generation + 1",
         (username, generate_password_hash(password), int(time.time())),
     )
+    return generation(conn)
+
+
+def generation(conn: sqlite3.Connection) -> int | None:
+    """The admin's current generation; a session holding any other one is over. None with no admin."""
+    row = conn.execute("SELECT generation FROM admin WHERE id = 1").fetchone()
+    return row["generation"] if row else None
 
 
 def check_login(conn: sqlite3.Connection, username: str, password: str) -> bool:
