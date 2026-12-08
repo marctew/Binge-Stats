@@ -302,3 +302,16 @@ Each stage of `docs/specs/api-standard.md` was deployed to LXC 406 and checked a
 3. **Plex Home switch.** `curl -s -X POST -H 'Accept: application/json' "https://plex.tv/api/v2/home/users/<uuid>/switch?X-Plex-Token=$TOKEN" | jq 'has("authToken")'` for a managed user without a PIN. Note what a PIN-protected user returns. The sync never calls switch for users that `/api/v2/home/users` marks `protected`, and asks for a pasted token instead.
 4. **A managed user's token on the server.** Use the switched token in check 1. It should return only that user's watched items.
 5. **The first real sync.** Settings → Plex users → Sync now. Every row should be OK or say why. The owner's "Watched in Plex" count should be roughly the "watched" count Plex Web shows.
+
+## Clear space (docs/specs/clear-space.md)
+
+**Not yet checked against live.** Built 2026-12-08 against tests only. Write the findings here.
+
+1. **Stale figure.** Library health → Shows → Stale, 12 months. The spec expects about 950–1,000 shows (≈ 47 TB). Record the real numbers: shows, TB, and Never watched / Barely watched alongside.
+2. **Find space.** Target 2 TB, rule set "Ended & forgotten": the list reaches ≥ 2 TB and changes as the controls change. Note how long a re-render takes on the real library (the spec asks for well under a second).
+3. **Sonarr v4 endpoints** (Box Office `clients/sonarr.py`): `PUT /api/v3/episode/monitor` with `{"episodeIds": [...], "monitored": false}`, and `DELETE /api/v3/episodefile/bulk` with `{"episodeFileIds": [...]}`. Confirm both shapes on the live Sonarr.
+4. **Keep following keeps the current season.** On a show mid-season: after whole-show Keep following, its latest season is still monitored and an episode that airs afterwards is grabbed. Sonarr adds new episodes of an unmonitored season as unmonitored, which is why the latest season stays monitored.
+5. **Trial: one small ended show, Not wanted.** In Sonarr the show is gone with its folder; Plex drops it after its scan; Binge's next library sync agrees.
+6. **Trial: one old season of a continuing show, Keep following.** The season is unmonitored, its files are gone, and nothing has been searched for or grabbed after an hour (Sonarr → Activity → History).
+7. **Box Office's Batches page** shows both trials with no Undo button.
+8. **Recycle bin.** Sonarr → Settings → Media Management → Recycling Bin: set or not, on the live Sonarr? If set, record the path and cleanup days.

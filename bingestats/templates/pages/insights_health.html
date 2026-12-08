@@ -34,27 +34,66 @@
   {{ stat_tile('Stale share', ((t.stale_bytes / t.bytes * 100) | round | int if t.bytes else 0) ~ '%', 'of the space', 'chip', 'play') }}
 </div>
 
-<div class="mt-6 flex flex-wrap items-center justify-between gap-3">
+<div class="mt-6"></div>
+{% if space is defined %}{% include "partials/find_space_panel.html" %}{% endif %}
+
+<div class="flex flex-wrap items-center justify-between gap-3">
   {{ tabs([(url_for('insights.library_health_page', tab='stale', **q), 'Stale', tab == 'stale'),
            (url_for('insights.library_health_page', tab='never', **q), 'Never watched', tab == 'never'),
-           (url_for('insights.library_health_page', tab='cost', **q), 'GB per hour watched', tab == 'cost')]) }}
+           (url_for('insights.library_health_page', tab='barely', **q), 'Barely watched', tab == 'barely'),
+           (url_for('insights.library_health_page', tab='cost', **q), 'GB per hour watched', tab == 'cost'),
+           (url_for('insights.library_health_page', tab='cleared', **q), 'Cleared', tab == 'cleared')]) }}
   <a href="{{ url_for('insights.library_health_csv', tab=tab, **q) }}" class="btn-ghost mb-6">Download CSV</a>
 </div>
 <p class="-mt-3 mb-4 text-sm text-muted">
-  {% if tab == 'stale' %}Added more than {{ data.months }} months ago and not played since. Biggest first.
-  {% elif tab == 'never' %}Added more than {{ data.never_days }} days ago and never played. Biggest first.
+  {% if tab == 'stale' %}Arrived more than {{ data.months }} months ago, not played since, and (shows) no new episode since. Biggest first.
+  {% elif tab == 'never' %}Arrived more than {{ data.never_days }} days ago and never played. Biggest first.
+  {% elif tab == 'barely' %}Shows watched in the last {{ data.months }} months, but less than {{ (data.barely_share * 100) | round | int }}% of their size, and at least {{ data.barely_min_gb }} GB. Most unwatched space first.
+  {% elif tab == 'cleared' %}Everything Find space has deleted through Box Office, newest first.
   {% else %}Size ÷ hours watched, all time, worst first. Never-watched items are ∞ and come first.{% endif %}
   {% if total_rows > rows | length %}Showing {{ rows | length }} of {{ '{:,}'.format(total_rows) }}; the CSV has them all.{% endif %}
 </p>
 
+{% if tab == 'cleared' %}
 {% if rows %}
 <div class="card overflow-x-auto">
   <table class="w-full">
     <thead class="border-b border-border bg-surface-2/40"><tr>
+      <th class="th">Show</th><th class="th text-right">Size</th>
+      <th class="th hidden sm:table-cell">Choice</th><th class="th">Result</th>
+      <th class="th hidden md:table-cell">When</th>
+    </tr></thead>
+    <tbody class="divide-y divide-border">
+      {% for c in rows %}
+      <tr>
+        <td class="td"><span class="block font-medium">{{ c.title }}</span><span class="block text-xs text-muted">{{ c.season_label }}</span></td>
+        <td class="td text-right tabular-nums">{{ (c.freed_bytes if c.freed_bytes is not none else c.expected_bytes) | filesize }}</td>
+        <td class="td hidden text-sm sm:table-cell">{{ c.then_label }}</td>
+        <td class="td text-sm">
+          <span class="{{ {'done': 'badge-success', 'failed': 'badge-danger', 'queued': 'badge-accent'}[c.status] }}">{{ {'done': 'Deleted', 'failed': 'Failed', 'queued': 'Working'}[c.status] }}</span>
+          {% if c.message %}<span class="block text-xs text-muted">{{ c.message }}</span>{% endif %}
+          {% if c.batch_url %}<a class="text-xs underline" href="{{ c.batch_url }}" target="_blank" rel="noopener noreferrer">Box Office batch</a>{% endif %}
+        </td>
+        <td class="td hidden text-sm text-muted md:table-cell">{{ c.created_at | localtime('%d %b %Y, %H:%M') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="card p-6 text-center text-sm text-faint">Nothing cleared yet. Find space, above the tabs on the Shows view, is where deleting starts.</div>
+{% endif %}
+{% elif rows %}
+<div class="card overflow-x-auto">
+  <table class="w-full">
+    <thead class="border-b border-border bg-surface-2/40"><tr>
       <th class="th">Title</th><th class="th text-right">Size</th>
-      <th class="th hidden sm:table-cell">Added</th>
+      <th class="th hidden sm:table-cell">{{ 'Arrived' if kind == 'show' else 'Added' }}</th>
+      {% if kind != 'movie' %}<th class="th hidden lg:table-cell">Last new episode</th>{% endif %}
       <th class="th hidden md:table-cell">{{ 'Watched' if tab == 'cost' else 'Last played' }}</th>
       {% if tab == 'cost' %}<th class="th text-right">GB per hour</th>{% endif %}
+      {% if tab == 'barely' %}<th class="th text-right">Watched</th>{% endif %}
+      {% if data.boxoffice %}<th class="th hidden xl:table-cell">Requested by</th><th class="th hidden xl:table-cell">They watched it</th>{% endif %}
     </tr></thead>
     <tbody class="divide-y divide-border">
       {% for r in rows %}
@@ -69,19 +108,25 @@
           </a>
         </td>
         <td class="td text-right tabular-nums">{{ (r.size_bytes or 0) | filesize }}</td>
-        <td class="td hidden text-sm text-muted sm:table-cell">{{ (r.newest_added or r.added_at) | localtime('%b %Y') if (r.newest_added or r.added_at) else '–' }}</td>
+        <td class="td hidden text-sm text-muted sm:table-cell">{{ (r.arrived_at or r.added_at) | localtime('%b %Y') if (r.arrived_at or r.added_at) else '–' }}</td>
+        {% if kind != 'movie' %}<td class="td hidden text-sm text-muted lg:table-cell">{{ r.last_aired_at | localtime('%b %Y') if r.last_aired_at else '–' }}</td>{% endif %}
         <td class="td hidden text-sm md:table-cell">
           {% if tab == 'cost' %}{{ r.play_s | duration(True) if r.play_s else 'Never' }}
           {% elif r.last_played %}{{ r.last_played | localtime('%d %b %Y') }} <span class="text-muted">· {{ r.last_user }}</span>
           {% else %}<span class="text-muted">Never</span>{% endif %}
         </td>
         {% if tab == 'cost' %}<td class="td text-right tabular-nums">{{ '∞' if r.gb_per_hour is none else r.gb_per_hour }}</td>{% endif %}
+        {% if tab == 'barely' %}<td class="td text-right tabular-nums">{{ (r.share_watched * 100) | round | int }}%</td>{% endif %}
+        {% if data.boxoffice %}
+        <td class="td hidden text-sm xl:table-cell">{% if r.requested_by %}{{ r.requested_by }} <span class="text-muted">· {{ r.requested_on | localtime('%b %Y') }}</span>{% else %}<span class="text-muted">–</span>{% endif %}</td>
+        <td class="td hidden text-sm xl:table-cell">{{ r.requester_watched or '–' }}</td>
+        {% endif %}
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 {% else %}
-<div class="card p-6 text-center text-sm text-faint">{{ 'No library synced yet. It fills in after the first library sync.' if not t.item_count else 'Nothing stale. Everything gets watched.' if tab == 'stale' else ('Everything has been watched at least once.' if tab == 'never' else 'No sizes yet: run a library sync.') }}</div>
+<div class="card p-6 text-center text-sm text-faint">{{ 'No library synced yet. It fills in after the first library sync.' if not t.item_count else 'Nothing stale. Everything gets watched.' if tab == 'stale' else ('Everything has been watched at least once.' if tab == 'never' else ('Nothing barely watched: what gets watched, gets watched properly.' if tab == 'barely' else 'No sizes yet: run a library sync.')) }}</div>
 {% endif %}
 {% endblock %}

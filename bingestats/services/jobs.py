@@ -23,6 +23,8 @@ KINDS = {
     "arr_sync": "Read Sonarr, Radarr and SABnzbd",
     "pin_guides": "Read episode lists for pinned shows",
     "tmdb_sync": "Read show status from TMDB",
+    "boxoffice_sync": "Read requests from Box Office",
+    "clear_space": "Delete shows through Box Office",
 }
 
 

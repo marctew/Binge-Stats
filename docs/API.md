@@ -190,7 +190,7 @@ Ranges: the `stats`, `insights` and `users/{id}/stats` routes take `range` (`7d`
 | GET | `/libraries`, `/libraries/{id}`, `/items/{rating_key}` | Libraries and items | read |
 | GET | `/stats/summary`, `/stats/timeseries?group&split`, `/stats/by?dim`, `/stats/heatmap`, `/stats/breakdown?field`, `/stats/top?kind`, `/stats/concurrent?group`, `/stats/resolution` | The Graphs page's data, chart-ready | read |
 | GET | `/insights/transcodes`, `/insights/transcodes/share`, `/insights/transcodes/reasons` | Transcodes: summary, reasons, by field, re-encode candidates | read |
-| GET | `/insights/library-health?library_id&type&limit`, `/insights/collection?library_id&type&limit` | Library health and collection makeup | read |
+| GET | `/insights/library-health?library_id&type&limit`, `/insights/collection?library_id&type&limit` | Library health (stale, never, barely, cost; shows carry `arrived_at`, `last_aired_at`, `share_watched`, per-season figures and, with Box Office, `requested_by`) and collection makeup | read |
 | GET | `/insights/binges?range&user_id&limit`, `/insights/playback?range&limit` | Binges; playback quality | read |
 | GET | `/insights/downloads`, `/insights/downloads/series?days`, `/insights/arr?limit` | SABnzbd totals and chart; Sonarr and Radarr summaries | read |
 

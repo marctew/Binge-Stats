@@ -512,12 +512,18 @@ As built in `services/insights.py`. Counts are per play (resumed parts fold into
 - transcoded share by person, app, device, source video codec, source audio codec and source resolution, ranked by number of transcodes;
 - **re-encode candidates** (all time): items with ≥ 3 plays where ≥ 50 % transcoded for a file reason (`video_codec`, `hdr_tonemap`, `audio_codec`, `subtitle_burn`, `container`), ranked by those transcodes, showing the file's codecs and size from `media_items` (or the last play's source details if it's gone from the library).
 
-**Library health page** (`/insights/library-health`), with filters for library and type (films, shows):
-- **Stale:** films and shows in the library with no play in `library.stale_months` and added before that window. A show counts from its newest episode, so a show with a new season isn't stale. Biggest first, with size, added date, last played and by whom.
-- **Never watched:** added more than 90 days ago with no plays ever.
+**Library health page** (`/insights/library-health`), with filters for library and type (films, shows). Shows follow `docs/specs/clear-space.md` (8 Dec 2026):
+- **Arrived:** a show's `sonarr_series.added_at` (matched on `tvdb_id`), else its oldest present episode's `added_at`; never the newest (Plex resets `added_at` when a file is replaced). Films keep `added_at`.
+- **Last new episode:** the later of the newest present episode's `originally_available_at` (midnight UTC) and Sonarr's `previous_airing`.
+- **Stale:** films with no play in `library.stale_months` and added before the window; shows whose arrival, last new episode and last watch (plays or Plex flags) are all before it. Biggest first.
+- **Never watched:** arrived more than 90 days ago with no plays or flags ever.
+- **Barely watched** (shows): watched in the window, but the size of the distinct episodes touched (play or flag) is under `library.barely_share` (0.15) of the show, and the show is at least `library.barely_min_gb` (100). Most unwatched bytes first.
 - **GB per hour watched:** size ÷ total hours watched, all time, worst first. Never-watched items are ∞ and come first (biggest first).
+- **Cleared:** every deletion from Find space: date, show, seasons, size, choice, result, and a link to the Box Office batch. Cleared shows and seasons drop out of every other list until a library sync after the deletion still finds the files.
+- **Requested by** and **They watched it** (every tab, only with Box Office connected): the earliest Box Office request for the title (tvdb, then tmdb), and for a mapped requester "No", "Started" (under 10 %) or the share of episodes they've watched.
+- **Find space** (shows view, open by default): a target size, unwatched months, minimum size, ended/continuing, whole show or older seasons (keeping the latest N, never season 0), skips (new episode in the last N months, pinned, requested in the last N months, watched in the window by chosen people), four sorts, and saved rule sets (`space_rules`; "Ended & forgotten" and "Trim long runners" ship with it). The list runs until the ticked rows reach the target, then 20 more; each row is Keep following or Not wanted. Shows without a Sonarr match are listed but can't be ticked. **Review and delete…** confirms, then a `clear_space` job sends the items to Box Office's `clear_space` action, which unmonitors and deletes through Sonarr (Box Office SPEC 6.5). Binge never writes to Sonarr.
 - **Totals banner:** "X TB in stale content across N items", plus its share of the library.
-- Pages show the first 100 rows; **CSV** (`/insights/library-health.csv?tab=&library=&type=`) has them all.
+- Pages show the first 100 rows; **CSV** (`/insights/library-health.csv?tab=&library=&type=`) has them all. Existing columns keep their names and order (`added` is a show's arrival); appended: `last_aired`, `share_watched_12m`, `requested_by`, `requested_on`, `requester_watched`. The Cleared tab has its own CSV.
 - Library pages link to their health view.
 
 ---

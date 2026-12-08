@@ -7,6 +7,7 @@ import threading
 import time
 
 from .. import db
+from ..arr.client import ArrError
 from ..importers import tautulli
 from ..plex.client import PlexError
 from ..services import activity, backups, binges, geo, jobs, settings, wrapped
@@ -28,6 +29,8 @@ class JobRunner(threading.Thread):
         n = jobs.fail_orphans(conn)
         if n:
             log.warning("marked %d interrupted job(s) as failed", n)
+            from .boxoffice import unsent_after_restart
+            unsent_after_restart(conn)
         while not self.stop_event.is_set():
             job = jobs.claim_next(conn)
             if job is None:
@@ -39,7 +42,7 @@ class JobRunner(threading.Thread):
             t0 = time.monotonic()
             try:
                 result = run_job(conn, self.cfg, job)
-            except (tautulli.TautulliImportError, PlexError, LookupError) as e:
+            except (tautulli.TautulliImportError, PlexError, LookupError, ArrError) as e:
                 jobs.fail(conn, job["id"], str(e))
                 log.warning("job %d %s failed: %s", job["id"], job["kind"], e)
             except Exception as e:  # noqa: BLE001
@@ -90,6 +93,12 @@ def run_job(conn, cfg, job: dict) -> dict:
         if client is None:
             return {"skipped": "Sonarr isn't set up"}
         return arr_sync.sync_guides(conn, client)
+    if kind == "boxoffice_sync":
+        from . import boxoffice
+        return boxoffice.run_sync(conn, progress)
+    if kind == "clear_space":
+        from . import boxoffice
+        return boxoffice.run_clear_space(conn, job, progress)
     if kind == "backup":
         result = backups.create(cfg.db_path, cfg.data_dir, int(settings.get(conn, "backup.keep")))
         settings.set(conn, "backup.last_run_at", int(time.time()))
@@ -142,6 +151,13 @@ def schedule_due(conn, now: float | None = None) -> list[int]:
     if any(arr_svc.configured(conn).values()) and \
             now - (settings.get(conn, "arr.last_sync_at") or 0) >= int(settings.get(conn, "arr.sync_h")) * 3600:
         queued.append(jobs.ensure(conn, "arr_sync"))
+    # Box Office: its requests daily, sooner while a deletion is still being followed.
+    if settings.get(conn, "boxoffice.url") and settings.get(conn, "boxoffice.token"):
+        since = now - (settings.get(conn, "boxoffice.last_sync_at") or 0)
+        following = conn.execute("SELECT 1 FROM clearances WHERE status = 'queued' AND batch_url IS NOT NULL "
+                                 "LIMIT 1").fetchone()
+        if since >= 86400 or (following and since >= 900):
+            queued.append(jobs.ensure(conn, "boxoffice_sync"))
     # TMDB: every 6 hours it reads whatever is due (pinned shows daily, the rest weekly).
     from ..services import tmdb as tmdb_svc
     if tmdb_svc.configured(conn) and now - (settings.get(conn, "tmdb.last_run_at") or 0) >= tmdb_svc.RUN_EVERY_S:

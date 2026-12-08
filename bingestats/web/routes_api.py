@@ -367,7 +367,8 @@ def api_library_health():
     data = insights.library_health(_db(), **_health_args())
     limit = _int_arg("limit", 200, 1, 5000)
     return jsonify({"months": data["months"], "totals": data["totals"],
-                    **{tab: data[tab][:limit] for tab in insights.TABS}})
+                    **{tab: [insights.public_row(r) for r in data[tab][:limit]]
+                       for tab in insights.TABS if tab != "cleared"}})
 
 
 @bp.route("/insights/binges")

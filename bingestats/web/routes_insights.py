@@ -1,9 +1,9 @@
 """Insights pages (SPEC.md sections 11 and 12): binges, transcodes, library health."""
 from __future__ import annotations
 
-from flask import Blueprint, Response, current_app, redirect, render_template, request, url_for
+from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
 
-from ..services import arr, binges, collection, insights, playback, stats
+from ..services import arr, binges, clear_space, collection, insights, playback, stats
 
 bp = Blueprint("insights", __name__, url_prefix="/insights")
 
@@ -55,23 +55,115 @@ def _health_args():
             tab if tab in insights.TABS else "stale")
 
 
+def _space_users(conn):
+    return conn.execute("SELECT id, COALESCE(friendly_name, username) AS name FROM users WHERE is_active = 1 "
+                        "ORDER BY name COLLATE NOCASE").fetchall()
+
+
+def _space_context(conn, params, rule, *, health=None, unticked=(), thens=None, page=1):
+    space = clear_space.find_space(conn, params, unticked=unticked, thens=thens, page=page)
+    return {"space": space, "p": params, "rule": rule, "rules": clear_space.rule_sets(conn),
+            "modified": bool(rule) and rule["params"] != params, "sorts": clear_space.SORTS,
+            "thens": clear_space.THENS, "people": _space_users(conn), "boxoffice": insights.boxoffice_on(conn)}
+
+
+def _form_space(conn):
+    """The panel's controls, ticks and choices as posted."""
+    f = request.form
+    params = clear_space.parse(f)
+    rule = clear_space.rule_set(conn, int(f["rule_id"])) if (f.get("rule_id") or "").isdigit() else None
+    shown = {int(k) for k in f.getlist("shown") if k.isdigit()}
+    picked = {int(k) for k in f.getlist("pick") if k.isdigit()}
+    thens = {int(k[5:]): v for k, v in f.items() if k.startswith("then_") and k[5:].isdigit()}
+    sigs = {int(k[4:]): v for k, v in f.items() if k.startswith("sig_") and k[4:].isdigit()}
+    page = int(f.get("page") or 1) if (f.get("page") or "1").isdigit() else 1
+    return params, rule, shown - picked, picked, thens, sigs, page
+
+
 @bp.route("/library-health")
 def library_health_page():
     conn = _db()
     library_id, kind, tab = _health_args()
-    data = insights.library_health(conn, library_id=library_id, kind=kind)
+    if tab == "cleared":
+        rows = clear_space.cleared(conn)
+        data = insights.library_health(conn, library_id=library_id, kind=kind)
+    else:
+        data = insights.library_health(conn, library_id=library_id, kind=kind)
+        rows = data[tab]
     libs = conn.execute("SELECT id, name, type FROM libraries WHERE is_active = 1 AND type IN ('movie', 'show') "
                         "ORDER BY name").fetchall()
+    ctx = {}
+    if kind != "movie" and tab != "cleared":
+        rid = request.args.get("rule", "")
+        rule = clear_space.rule_set(conn, int(rid)) if rid.isdigit() else None
+        params = rule["params"] if rule else clear_space.parse({})
+        ctx = _space_context(conn, params, rule)
     return render_template("pages/insights_health.html", data=data, tab=tab, tabs=insights.TABS, libs=libs,
-                           library_id=library_id, kind=kind, rows=data[tab][:100], total_rows=len(data[tab]))
+                           library_id=library_id, kind=kind, rows=rows[:100], total_rows=len(rows), **ctx)
+
+
+@bp.route("/library-health/find-space", methods=["POST"])
+def find_space():
+    conn = _db()
+    params, rule, unticked, _picked, thens, _sigs, page = _form_space(conn)
+    return render_template("partials/find_space_list.html",
+                           **_space_context(conn, params, rule, unticked=unticked, thens=thens, page=page))
+
+
+@bp.route("/library-health/find-space/review", methods=["POST"])
+def find_space_review():
+    conn = _db()
+    params, rule, unticked, _picked, thens, _sigs, page = _form_space(conn)
+    ctx = _space_context(conn, params, rule, unticked=unticked, thens=thens, page=page)
+    return render_template("partials/find_space_review.html", **ctx)
+
+
+@bp.route("/library-health/find-space/delete", methods=["POST"])
+def find_space_delete():
+    conn = _db()
+    params, rule, _unticked, picked, thens, sigs, _page = _form_space(conn)
+    picks = {rk: thens.get(rk, "") for rk in picked}
+    tb = sum(int(sigs.get(rk, "0:0").split(":")[1] or 0) for rk in picks) / clear_space.TB
+    reason = f"Find space: {rule['name'] if rule else 'custom rules'} ({tb:.1f} TB)"
+    try:
+        job_id = clear_space.queue(conn, params, picks, sigs, reason=reason)
+    except clear_space.Refused as e:
+        flash(str(e), "error")
+        return redirect(url_for("insights.library_health_page", type="show", **({"rule": rule["id"]} if rule else {})))
+    flash(f"Deleting {len(picks)} {'show' if len(picks) == 1 else 'shows'} ({tb:.2f} TB) through Box Office. "
+          "Results fill in below as it works through them.", "ok")
+    return redirect(url_for("insights.library_health_page", tab="cleared", job=job_id))
+
+
+@bp.route("/library-health/rules", methods=["POST"])
+def space_rule_save():
+    conn = _db()
+    params = clear_space.parse(request.form)
+    try:
+        rid = clear_space.save_rule_set(conn, request.form.get("rule_name", ""), params)
+    except clear_space.Refused as e:
+        flash(str(e), "error")
+        return redirect(url_for("insights.library_health_page", type="show"))
+    flash("Rule set saved", "ok")
+    return redirect(url_for("insights.library_health_page", type="show", rule=rid))
+
+
+@bp.route("/library-health/rules/<int:rule_id>/delete", methods=["POST"])
+def space_rule_delete(rule_id: int):
+    clear_space.delete_rule_set(_db(), rule_id)
+    flash("Rule set deleted", "ok")
+    return redirect(url_for("insights.library_health_page", type="show"))
 
 
 @bp.route("/library-health.csv")
 def library_health_csv():
     conn = _db()
     library_id, kind, tab = _health_args()
-    data = insights.library_health(conn, library_id=library_id, kind=kind)
-    body = insights.health_csv(data[tab], stats._tz(conn))
+    if tab == "cleared":
+        body = clear_space.cleared_csv(clear_space.cleared(conn), stats._tz(conn))
+    else:
+        data = insights.library_health(conn, library_id=library_id, kind=kind)
+        body = insights.health_csv(data[tab], stats._tz(conn))
     return Response(body, mimetype="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="binge-stats-{tab}.csv"'})
 

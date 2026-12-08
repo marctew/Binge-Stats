@@ -1,0 +1,27 @@
+{# The confirm dialog for Find space: what goes, and one button. It sits inside the panel's form, so Delete posts
+   the same ticks, choices and signatures the list showed. #}
+{% set s = space %}
+<div x-data="{ open: true }" x-show="open" @keydown.escape.window="open = false"
+     class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-labelledby="fs-review-title">
+  <div class="card flex max-h-[90vh] w-full max-w-xl flex-col p-5 shadow-2xl sm:rounded-2xl" @click.outside="open = false">
+    <h2 id="fs-review-title" class="text-lg font-semibold">Delete {{ s.count | plural('show') }} ({{ s.total_bytes | filesize }})?</h2>
+    <p class="mt-1 text-sm text-muted">
+      Box Office deletes them through Sonarr straight away.
+      Keep following: {{ s.by_then.keep_following.count }} ({{ s.by_then.keep_following.bytes | filesize }}) ·
+      Not wanted: {{ s.by_then.not_wanted.count }} ({{ s.by_then.not_wanted.bytes | filesize }}).
+    </p>
+    <p class="mt-2 text-sm text-warning">Files are deleted. Only Sonarr's recycle bin, if it's set up, keeps a copy for a while.</p>
+    <ul class="mt-4 flex-1 divide-y divide-border overflow-y-auto text-sm">
+      {% for r in s.ticked %}
+      <li class="flex items-center justify-between gap-3 py-1.5">
+        <span class="min-w-0 truncate">{{ r.title }}{% if r.year %} ({{ r.year }}){% endif %}{% if r.season_label %} — {{ r.season_label }}{% endif %}</span>
+        <span class="shrink-0 text-xs text-muted">{{ r.size_bytes | filesize }} · {{ thens[r.then] }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <div class="mt-4 flex flex-wrap justify-end gap-2">
+      <button type="button" class="btn-ghost" @click="open = false">Cancel</button>
+      <button type="submit" class="btn-danger" formaction="{{ url_for('insights.find_space_delete') }}">Delete {{ s.count | plural('show') }} ({{ s.total_bytes | filesize }})</button>
+    </div>
+  </div>
+</div>
