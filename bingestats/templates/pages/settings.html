@@ -184,6 +184,39 @@
     </div>
   </section>
 
+  {#- Pocket ID (APP-STANDARD 14), in Binge's Tailwind: the same forms as Design Uniformity's sso_card.html. The
+      admin only; the password always stays, so there's no "Only sign in with Pocket ID" switch. -#}
+  {%- if sso_enabled is defined and sso_enabled() %}
+  {%- set sso_msg = sso_message() %}
+  <section id="pocket-id" class="card p-5 lg:col-span-3" data-sso-card>
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h2 class="flex items-center gap-2 font-semibold">{{ icon('shield', 'h-4 w-4 text-accent') }} Pocket ID</h2>
+        {% if sso_linked %}
+        <p class="mt-1 flex items-center gap-1.5 text-sm">{{ icon('check', 'h-4 w-4 text-play') }} Linked to Pocket ID. Your password keeps working too.</p>
+        {% else %}
+        <p class="mt-1 text-sm text-muted">Sign in with your Pocket ID passkey instead of a password. Your password keeps working too.</p>
+        {% endif %}
+      </div>
+      {% if sso_linked %}
+      <form method="post" action="{{ url_for('auth.sso_unlink') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ confirm_button('Unlink', "Unlink Pocket ID? You'll sign in with your password.", 'Unlink', cls='btn-ghost') }}
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('du_auth.link') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ url_for('ui.settings_page') }}#pocket-id">
+        <button class="btn-primary">{{ icon('shield', 'h-4 w-4') }} Link Pocket ID</button>
+      </form>
+      {% endif %}
+    </div>
+    {%- if sso_msg %}
+    <div class="mt-4 rounded-2xl border px-4 py-3 text-sm {{ 'border-danger/30 bg-danger/10' if sso_msg.tone == 'danger' else 'border-play/30 bg-play/10' }}" role="{{ 'alert' if sso_msg.tone == 'danger' else 'status' }}">{{ sso_msg.text }}</div>
+    {%- endif %}
+  </section>
+  {%- endif %}
+
   <section id="arr" class="card p-5 lg:col-span-3">
     <h2 class="font-semibold">Sonarr, Radarr and SABnzbd</h2>
     <p class="mt-1 text-sm text-muted">Optional. Binge Stats only reads from them (it can't delete, unmonitor or change anything) to show

@@ -43,6 +43,7 @@ DEFAULTS: dict[str, Any] = {
     "map.tile_attribution": "",
     "ui.timezone": "Europe/London",
     "ui.theme": "dark",
+    "auth.sso_subs": [],          # Pocket ID subjects linked to the admin (services/sso.py); [] = none
     "ui.public_url": "",           # e.g. https://binge.example.com; share links use it when set
     "mqtt.enabled": False,
     "mqtt.host": "",
@@ -82,6 +83,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 # Keys never shown back in the UI or logged.
+STRING_LISTS = {"auth.sso_subs"}   # lists of strings; every other list is of ids
 SECRET_KEYS = {"plex.token", "plex.pending_token", "mqtt.password", "wrapped.server_salt",
                "sonarr.api_key", "radarr.api_key", "sabnzbd.api_key", "tmdb.api_key",
                "boxoffice.token"}
@@ -145,6 +147,8 @@ def set(conn: sqlite3.Connection, key: str, value: Any) -> None:  # noqa: A001 -
             raise ValueError(f"{key} must be between 0 and 1")
     elif isinstance(default, str):
         value = str(value)
+    elif key in STRING_LISTS:
+        value = list(dict.fromkeys(str(v) for v in value if v))   # kept in order, once each
     elif isinstance(default, list):   # lists are of ids
         value = sorted({int(v) for v in value})
     conn.execute(

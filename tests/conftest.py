@@ -99,6 +99,13 @@ class FakePlex:
         return self.sessions_data["MediaContainer"]["Metadata"][index]
 
 
+@pytest.fixture(autouse=True)
+def _no_login_delay(monkeypatch):
+    """A wrong password waits a second in the app; not in the tests."""
+    from bingestats.web import auth as web_auth
+    monkeypatch.setattr(web_auth, "FAIL_DELAY_S", 0)
+
+
 @pytest.fixture
 def conn(tmp_path):
     c = db.connect(tmp_path / "test.db")

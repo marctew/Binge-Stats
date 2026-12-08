@@ -33,6 +33,7 @@ def _install_api(app: Flask) -> None:
 
     from ..services import api_tokens, settings
     from .. import du_api
+    from .auth import admin_session_valid
     from .routes_api import _err
 
     def csrf_ok() -> bool:
@@ -44,7 +45,7 @@ def _install_api(app: Flask) -> None:
         accent="violet", icon="/static/img/icon.svg",
         time_zone=lambda: settings.get(app.get_db(), "ui.timezone"),
         check_token=lambda t: api_tokens.check(app.get_db(), t),
-        is_admin_session=lambda: bool(session.get("admin")),
+        is_admin_session=lambda: admin_session_valid(app.get_db()),
         csrf_ok=csrf_ok,
         legacy_error=lambda code, message, status: _err(code, message, status),
         max_streams=4,          # event streams per gunicorn worker: 8 per app across the 2 workers
