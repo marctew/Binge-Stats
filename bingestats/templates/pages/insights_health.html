@@ -94,7 +94,7 @@
       {% if tab == 'cost' %}<th class="th text-right">GB per hour</th>{% endif %}
       {% if tab == 'barely' %}<th class="th text-right">Watched</th>{% endif %}
       {% if data.boxoffice %}<th class="th hidden xl:table-cell">Requested by</th><th class="th hidden xl:table-cell">They watched it</th>{% endif %}
-      {% if tab == 'stale' and kind != 'movie' %}<th class="th"><span class="sr-only">Find space</span></th>{% endif %}
+      {% if tab in ('stale', 'never', 'barely') and kind != 'movie' %}<th class="th"><span class="sr-only">Find space</span></th>{% endif %}
     </tr></thead>
     <tbody class="divide-y divide-border">
       {% for r in rows %}
@@ -122,7 +122,7 @@
         <td class="td hidden text-sm xl:table-cell">{% if r.requested_by %}{{ r.requested_by }} <span class="text-muted">· {{ r.requested_on | localtime('%b %Y') }}</span>{% else %}<span class="text-muted">–</span>{% endif %}</td>
         <td class="td hidden text-sm xl:table-cell">{{ r.requester_watched or '–' }}</td>
         {% endif %}
-        {% if tab == 'stale' and kind != 'movie' %}
+        {% if tab in ('stale', 'never', 'barely') and kind != 'movie' %}
         <td class="td text-right">{% if r.type == 'show' %}{% with rating_key=r.rating_key, protected=r.rating_key in protected_keys, title=r.title %}{% include "partials/protect_button.html" %}{% endwith %}{% endif %}</td>
         {% endif %}
       </tr>
