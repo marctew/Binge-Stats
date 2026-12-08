@@ -108,6 +108,7 @@ New apps use one name for the folder, service and env file. Older apps keep the 
 - **JSON APIs:** actions are `POST` with a JSON body, answering JSON. Errors are `{"error": "…"}` with a 4xx status, written for a person to read. These are the app's own page APIs. What other things read (displays, Docket, Home Assistant) is the public `/api/v1/` in **`API-STANDARD.md`**.
 - **Feedback:** toasts (`toast.js`) for results, inline confirm popovers (`DESIGN-SPEC.md` 7.10) for anything destructive. Never `alert()` or `window.confirm()`.
 - **Behind a proxy:** `ProxyFix(app.wsgi_app, x_for=0, x_proto=1, x_host=1)`, so links are right through h2s or Tailscale. Always write `x_for=0`: ProxyFix defaults to `x_for=1`, which makes `request.remote_addr` whatever `X-Forwarded-For` the client sends, so anyone could dodge the login lockout or pass the home-network check on `/setup` (section 9); nothing in front of our apps sets that header reliably.
+- **The client's address, for every lockout** (the login lockout here and in section 9, ingest tokens in section 10, `du_api`'s bad-token lockout): behind the tunnel, trust `CF-Connecting-IP` only when `remote_addr` is the connector (`<APP>_TUNNEL_PEER`, default 192.168.4.122); otherwise use `remote_addr`. Every tunnel request comes from cloudflared, so keyed on `remote_addr` alone one stranger would lock out every tunnel visitor; but trusted from anywhere, a LAN client sends a new made-up header with each try and gets a fresh counter every time. Cloudflare overwrites the header, so from the connector it can't be faked. A test sends a different `CF-Connecting-IP` with each bad try from a LAN address and is still locked out, and one from the connector is keyed on the header. `du_api` reads `DU_TUNNEL_PEER` (or `init_api(..., tunnel_peer=)`).
 - **Caching:** pages are `no-store`, static files `no-cache`, and every static link carries `?v=` (section 12). On the Cloudflare tunnel, the app's hostname also needs the zone rules in section 13.
 
 ## 5. Git
@@ -178,6 +179,7 @@ One app at a time, each in its own commit:
 | Muddy Paws | Built to the standard 2026-11-05 (v1.0.0), with the extensions in sections 9–11: a login per person, phone ingest with device tokens, and secrets entered in Settings. Uses a venv (section 1) for `aiotractive` and `cryptography` |
 | SafeHarbour | Done 2026-12-02 (v1.0.0): Docker to systemd on LXC 464, restructured into the section 2 layout, restyled in graphite, `/api/v1` on `du_api.py`. Uses a venv (section 1) and pinned restic and rclone binaries; the unit's `ProtectSystem=strict` lets it write only its data folder and the restore share |
 | DoorMan | Built to the standard 2026-12-07 (v1.0.0) on LXC 706: port forwarding with nftables as the Orbi's DMZ host, graphite, `/api/v1` on `du_api.py` with `dm_` tokens and webhooks. No venv: everything is from apt. Runs as its own user with only `CAP_NET_ADMIN`; a static nftables guard keeps everything but the LAN off the box |
+| Junk Drawer | Built to the standard 2026-12-08 (v1.0.0) on LXC 465: a shared clipboard between the iPhone and Windows, Files and tools fuchsia. Single password with Pocket ID (section 14), device tokens (section 10) for the iOS Shortcut and the Windows agent, live updates by SSE. No venv: everything is from apt (Ubuntu 24.04 for `python3-authlib` 1.3). |
 
 Every app above except claude-ops is on the design updater (DoorMan's is installed; its first run waits on a deploy key that can push).
 
@@ -190,7 +192,7 @@ Section 4 assumes one password for the app. When each person needs their own log
 - **The session holds `uid` and `gen`.** `current_user()` loads the row once per request and only accepts it while `gen` matches. A password change, a reset by an admin or a removal does `gen = gen + 1`, which signs that person out everywhere; the person changing their own password is signed straight back in, so only their other sessions go. Everyone else stays signed in.
 - **First run:** until the first admin exists, every page goes to `/setup`, and `/api/*` answers `503` saying so. `/setup` makes the first admin, and only works from the home network: a request carrying `CF-Connecting-IP` (or `CF-Ray`) came through the tunnel and gets `403`, as does any address that isn't private. Once anyone exists, `/setup` redirects to the login. Check again inside the insert's transaction, so two people can't both finish setup.
 - **Removing someone** is soft: set `removed_at`, set `pw_hash` to `'!'`, bump `gen`, and rename the username to `<username>#removed-<id>` so it's free for someone new. Their rows elsewhere keep pointing at them, so history still shows their name. Their device tokens (section 10) stop working in the same transaction. Every query for current people says `removed_at IS NULL`.
-- **Lockout, by address and by username:** 5 wrong passwords in 15 minutes from one address, or for one username, locks that key out for 15 minutes, counted in memory (one worker, section 1). A failed login waits a second before answering. The address is `CF-Connecting-IP` when the request came through the tunnel, otherwise the remote address.
+- **Lockout, by address and by username:** 5 wrong passwords in 15 minutes from one address, or for one username, locks that key out for 15 minutes, counted in memory (one worker, section 1). A failed login waits a second before answering. The address is `CF-Connecting-IP` when the request came from the tunnel's connector, otherwise the remote address (section 4).
 - **Passwords:** at least 10 characters when the app can be reached from the internet, with no leading or trailing space. Say why in the error.
 - **CSRF:** every `POST`, `PUT`, `PATCH` and `DELETE` carries the session's token, as a `csrf_token` form field or an `X-CSRF-Token` header, checked in the same `before_request` as the login. An expired form flashes "That form had expired, so nothing was changed. Try again."
 - **Per-person colours:** each person gets a `colour_slot`, the first chart palette slot nobody current has (`DESIGN-SPEC.md` 11), so they're the same colour on every chart and map.
@@ -254,25 +256,27 @@ Two lessons from 9 Nov 2026, both invisible on the LAN because Cloudflare isn't 
 
 ## 13. On the Cloudflare tunnel
 
-When an app's hostname is added to the tunnel (`<app>.marctew.co.uk`), the `marctew.co.uk` zone needs a rule or two for it. These are zone-wide settings that are right for other sites and wrong for ours, so each app's hostname gets its own exception; the zone defaults stay as they are.
+When an app's hostname is added to the tunnel (`<app>.marctew.co.uk`), the `marctew.co.uk` zone needs its rules to cover it. These are zone-wide settings that are right for other sites and wrong for ours, so the apps get exceptions; the zone defaults stay as they are.
 
-- [ ] **A Cache Rule, so browsers keep the app's own `Cache-Control`. Every app on the tunnel.** The zone's Browser Cache TTL is 4 hours (`browser_cache_ttl` = 14400), and Cloudflare replaces a response's `no-cache` with `max-age=14400` on the way out, so phones away from home keep old CSS and JS for up to 4 hours after a deploy (section 12). In the zone, Caching → Cache Rules, or by API in the zone ruleset phase `http_request_cache_settings`:
+**The zone is at its 10 Cache Rules (the plan's limit), so don't add a rule for a new app: add its hostname to the two shared rules below.** Each rule's expression has an `http.host in { ... }` set; put the new hostname in both sets. In the zone, Caching → Cache Rules, or by API in the zone ruleset phase `http_request_cache_settings` (edit the existing rules; don't create new ones). Until 8 Dec 2026 each app had its own browser-cache rule, which is how the zone filled up; the older per-app rules can be folded into the shared one when a slot is needed.
+
+- [ ] **Add the hostname to the shared Cache Rule that lets browsers keep the app's own `Cache-Control`. Every app on the tunnel.** The zone's Browser Cache TTL is 4 hours (`browser_cache_ttl` = 14400), and Cloudflare replaces a response's `no-cache` with `max-age=14400` on the way out, so phones away from home keep old CSS and JS for up to 4 hours after a deploy (section 12). The rule:
 
   ```json
   {
-    "description": "<App>: browsers keep <App>'s own Cache-Control (no-cache on static files, so a deploy shows at once)",
-    "expression": "(http.host eq \"<app>.marctew.co.uk\")",
+    "description": "Apps: browsers keep each app's own Cache-Control (one shared rule; add new apps' hostnames to its set)",
+    "expression": "(http.host in {\"backroom.marctew.co.uk\" \"<app>.marctew.co.uk\" ...})",
     "action": "set_cache_settings",
     "action_parameters": { "browser_ttl": { "mode": "respect_origin" } }
   }
   ```
 
-  HomeForm's is the first. Check from outside with `curl -sI https://<app>.marctew.co.uk/static/<app>.css | grep -i cache-control`: it should say `no-cache`, not `max-age=14400`.
-- [ ] **Add the hostname to the shared Cache Rule that keeps Cloudflare's edge cache off everything but `/static/`. Every app on the tunnel.** A second layer behind section 12's headers, from 9 Nov 2026 (Encore): if an app ever answers without a `Cache-Control` again, Cloudflare still won't keep it. It's one rule for every app, since the zone's plan allows only 10 Cache Rules and each app already has one; add the new hostname to its set:
+  Check from outside with `curl -sI https://<app>.marctew.co.uk/static/<app>.css | grep -i cache-control`: it should say `no-cache`, not `max-age=14400`.
+- [ ] **Add the hostname to the shared Cache Rule that keeps Cloudflare's edge cache off everything but `/static/`. Every app on the tunnel.** A second layer behind section 12's headers, from 9 Nov 2026 (Encore): if an app ever answers without a `Cache-Control` again, Cloudflare still won't keep it. The rule:
 
   ```json
   {
-    "description": "Apps: never keep anything but /static/ in Cloudflare's cache (APP-STANDARD 12, behind the apps' own no-store)",
+    "description": "Apps: never keep anything but /static/ in Cloudflare's cache",
     "expression": "(http.host in {\"encore.marctew.co.uk\" \"<app>.marctew.co.uk\" ...} and not starts_with(http.request.uri.path, \"/static/\"))",
     "action": "set_cache_settings",
     "action_parameters": { "cache": false }
@@ -281,6 +285,7 @@ When an app's hostname is added to the tunnel (`<app>.marctew.co.uk`), the `marc
 
   It only stops Cloudflare storing answers; browsers still follow the app's own `Cache-Control`, through the rule above. Check from outside, with no cookie, that a signed-in path such as `/api/status` answers `cf-cache-status: BYPASS` or `DYNAMIC`, never `HIT`.
 - [ ] **A Configuration Rule turning Browser Integrity Check off for the API. Only if the app has `/api/v1/` or display pages.** Phase `http_config_settings`, `bic: false` for `http.host eq "<app>.marctew.co.uk" and (starts_with(http.request.uri.path, "/api/v1/") or starts_with(http.request.uri.path, "/display/"))`. `API-STANDARD.md` 4 has why.
+- [ ] **The same for device-token routes (section 10). Only if the app has them.** The iOS Shortcut and a desktop agent aren't browsers either, so Browser Integrity Check answers them with error 1010. Junk Drawer's, for example: `bic: false` for `http.host eq "junkdrawer.marctew.co.uk" and starts_with(http.request.uri.path, "/api/device/")`. Check from outside that a POST with a bad token gets the app's own 401 JSON, not Cloudflare's 1010.
 - [ ] **Check it through the tunnel, not just on the LAN.** Cloudflare isn't in the path at home, so neither problem shows there. Load the app on a phone off Wi-Fi after a deploy.
 
 

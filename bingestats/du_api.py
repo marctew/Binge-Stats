@@ -8,7 +8,8 @@ What it does, for every request under /api/v1/ and /display/:
 - finds who's asking: `Authorization: Bearer`, else `?token=` (read tokens only), else an admin
   session (`is_admin_session`);
 - refuses write tokens in the URL, bad tokens (a lockout after 10 in a minute from one address,
-  keyed by CF-Connecting-IP through a tunnel), wrong scopes, too many requests per token, and
+  keyed by CF-Connecting-IP only when the request came from the tunnel's connector, DU_TUNNEL_PEER),
+  wrong scopes, too many requests per token, and
   tunnel requests when API_PUBLIC=0;
 - adds a weak ETag to every successful GET and answers 304 to a matching If-None-Match;
 - keeps the registry behind /api/v1/meta (feeds, actions, displays, event types).
@@ -191,6 +192,7 @@ class ApiCore:
     displays: list[dict] = field(default_factory=list)
     events: list[str] = field(default_factory=list)
     inbound: dict | None = None        # meta "inbound": {kind, fields}, for apps that keep other apps' items
+    tunnel_peer: str | None = None     # cloudflared's address; None means DU_TUNNEL_PEER or the default
     max_streams: int = 8               # per process; the standard's 8 per app, split across workers
 
     def __post_init__(self):
@@ -286,7 +288,7 @@ class ApiCore:
             return self._refuse("forbidden", NOT_PUBLIC, 403)
         if request.endpoint in self.open_endpoints:
             return None
-        addr = client_address()
+        addr = client_address(self.tunnel_peer)
         left = self.limiter.locked_for(addr)
         if left:
             return self._refuse("rate_limited", LOCKED_OUT, 429, left)
@@ -324,12 +326,25 @@ class ApiCore:
         return resp
 
 
-def client_address() -> str:
-    """Who to lock out. Through a Cloudflare tunnel every request arrives from cloudflared's address,
-    so one stranger's bad tokens would lock out every tunnel reader; Cloudflare sets
-    CF-Connecting-IP to the real client and overwrites any copy sent from outside, so use it when
-    it's there. (Faking it on the LAN only dodges the lockout, and tokens are 256-bit.)"""
-    return (request.headers.get("CF-Connecting-IP") or "").strip() or request.remote_addr or "?"
+TUNNEL_PEER = "192.168.4.122"   # cloudflared on LXC 702
+
+
+def tunnel_peer() -> str:
+    """The tunnel connector's address: DU_TUNNEL_PEER from the environment, else cloudflared on LXC 702."""
+    return (os.environ.get("DU_TUNNEL_PEER") or "").strip() or TUNNEL_PEER
+
+
+def client_address(peer: str | None = None) -> str:
+    """Who to lock out (APP-STANDARD 4). Through a Cloudflare tunnel every request arrives from
+    cloudflared's address, so one stranger's bad tokens would lock out every tunnel reader. Cloudflare
+    sets CF-Connecting-IP to the real client and overwrites any copy sent from outside, so it's used,
+    but only when the TCP peer (`remote_addr`, with ProxyFix at x_for=0) is the connector: `peer`, else
+    `tunnel_peer()`. From anywhere else the header is ignored, so a LAN client can't send a new one
+    with each try to get a fresh lockout counter."""
+    remote = request.remote_addr or "?"
+    if remote == (peer or tunnel_peer()):
+        return (request.headers.get("CF-Connecting-IP") or "").strip() or remote
+    return remote
 
 
 def core() -> ApiCore:
@@ -711,18 +726,19 @@ def init_api(app, *, name: str, title: str, version: str, sha: Callable[[], str]
              is_admin_session: Callable[[], bool], csrf_ok: Callable[[], bool],
              legacy_error: Callable[[str, str, int], Any] | None = None, limits: Limits | None = None,
              clock: Callable[[], float] | None = None, public: bool | None = None,
-             max_streams: int = 8) -> ApiCore:
+             max_streams: int = 8, tunnel_peer: str | None = None) -> ApiCore:
     """Install the gate on `app` and return the core (also at app.extensions["du_api"]).
 
-    `public` defaults to the API_PUBLIC env var (1 unless it's "0"). Register the standard's
-    routes on the app's own blueprint, marked with @standard; add `meta` with `core().meta()`.
+    `public` defaults to the API_PUBLIC env var (1 unless it's "0"). `tunnel_peer` is cloudflared's
+    address, the only peer whose CF-Connecting-IP keys the lockout; it defaults to the DU_TUNNEL_PEER
+    env var (read on each request), else 192.168.4.122. Register the standard's routes on the app's own blueprint, marked with @standard; add `meta` with `core().meta()`.
     """
     if public is None:
         public = os.environ.get("API_PUBLIC", "1").strip() != "0"
     c = ApiCore(name=name, title=title, version=version, sha=sha, accent=accent, icon=icon, time_zone=time_zone,
                 check_token=check_token, is_admin_session=is_admin_session, csrf_ok=csrf_ok,
                 legacy_error=legacy_error, public=public, limits=limits or Limits(), clock=clock or time.time,
-                max_streams=max_streams)
+                max_streams=max_streams, tunnel_peer=(tunnel_peer or "").strip() or None)
     app.extensions["du_api"] = c
     app.before_request(c.before)
     app.after_request(c.after)
