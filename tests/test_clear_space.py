@@ -687,6 +687,19 @@ def test_protect_from_the_stale_tab(web, app_conn):
     assert web.post("/insights/library-health/protect/424242", {}, headers={"HX-Request": "true"}).status_code == 404
 
 
+def test_protect_on_never_and_barely_watched_but_not_cost(web, app_conn):
+    assert 'aria-label="Protect Twenty Four"' in web.get("/insights/library-health?type=show&tab=never").data.decode()
+    assert 'aria-label="Protect' not in web.get("/insights/library-health?type=show&tab=cost").data.decode()
+    lib = Lib(app_conn)
+    now = time.time()
+    eps = lib.show(3, "Long Runner", tvdb=3, seasons={1: 20}, size=10 * GB, added=now - 900 * DAY,
+                   aired=now - 900 * DAY, sonarr={"added": now - 900 * DAY})            # 200 GB, one episode watched
+    app_conn.execute("INSERT OR IGNORE INTO users (id, username, share_salt) VALUES (1, 'sam', 's')")
+    lib.play(1, 3, eps[(1, 1)], now - 30 * DAY)
+    page = web.get("/insights/library-health?type=show&tab=barely").data.decode()
+    assert "Long Runner" in page and 'aria-label="Protect Long Runner"' in page
+
+
 def test_unticked_rows_are_not_deleted(web, app_conn):
     form = _space_form(web, shown=["1"], then_1="not_wanted", sig_1="x")
     r = web.post("/insights/library-health/find-space/delete", form)
