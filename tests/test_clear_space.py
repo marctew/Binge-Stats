@@ -627,6 +627,26 @@ def test_jobs_are_scheduled(conn):
     assert any(jobs.get(conn, i)["kind"] == "boxoffice_sync" for i in ids)
 
 
+def test_a_deletion_queues_a_library_sync_once_plex_has_scanned(conn):
+    from bingestats.worker.jobs_runner import CLEARED_RESYNC_S, schedule_due
+    conn.execute("INSERT INTO servers (machine_id, name) VALUES ('m', 'Plex')")
+    settings.set(conn, "plex.url", "http://plex:32400")
+    settings.set(conn, "plex.token", "t")
+    for k in ("library.last_sync_at", "users.last_sync_at"):
+        settings.set(conn, k, NOW - 60)
+    job = jobs.create(conn, "clear_space", {}, now=NOW - 30)
+    conn.execute("INSERT INTO clearances (job_id, title, scope, then_, status, created_at, cleared_at) "
+                 "VALUES (?, 'Twenty Four', 'show', 'not_wanted', 'done', ?, ?)", (job, NOW - 30, NOW - 10))
+
+    def lib_syncs(now):
+        return [i for i in schedule_due(conn, now=now) if jobs.get(conn, i)["kind"] == "library_sync"]
+    assert lib_syncs(NOW) == []                                         # Plex is still scanning
+    [jid] = lib_syncs(NOW - 10 + CLEARED_RESYNC_S)
+    conn.execute("UPDATE jobs SET status = 'done' WHERE id = ?", (jid,))
+    settings.set(conn, "library.last_sync_at", NOW + CLEARED_RESYNC_S)  # that sync ran
+    assert lib_syncs(NOW + CLEARED_RESYNC_S + 60) == []                 # once per deletion
+
+
 def test_json_api_still_serialises(web, app, app_conn):
     from bingestats.services import api_tokens
     h = {"Authorization": f"Bearer {api_tokens.create(app_conn, 'ha', 'read')}"}
