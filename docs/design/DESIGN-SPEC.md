@@ -601,6 +601,7 @@ Scrollbars are thin, rounded and quiet until hovered, and they follow the theme.
 
 ## 16. Accessibility and phones
 
+- **No zoom on focus:** iOS zooms into any text field under 16px when it's tapped. `uniform.css` and `tailwind-components.css` make every typed field (input, select, textarea) 16px on `pointer: coarse`, with `!important` so no app style can undo it. Never use `maximum-scale=1` or `user-scalable=no` instead: that blocks pinch zoom.
 - **Touch targets:** at least 44px on touch devices. `btn-icon` grows on `pointer: coarse`, and the bottom nav items are full height.
 - **Contrast:**
   - body and muted text pass AA in both themes;
