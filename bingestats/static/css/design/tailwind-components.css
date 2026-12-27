@@ -11,7 +11,7 @@
   --border: 39 44 59;       /* #272c3b  hairlines */
   --text: 232 235 242;      /* #e8ebf2 */
   --muted: 146 154 175;     /* #929aaf  secondary text, labels */
-  --faint: 92 99 120;       /* #5c6378  hints, placeholders, idle icons */
+  --faint: 125 134 156;     /* #7d869c  hints, placeholders, idle icons */
   --accent: 139 92 246;     /* #8b5cf6  app accent (Binge: violet) */
   --accent-2: 236 72 153;   /* #ec4899  gradient partner (Binge: pink) */
   --on-accent: 255 255 255; /* text on a filled accent button */
@@ -28,14 +28,14 @@
   --border: 222 226 235;    /* #dee2eb */
   --text: 20 23 33;         /* #141721 */
   --muted: 95 103 125;      /* #5f677d */
-  --faint: 150 157 175;     /* #969daf */
+  --faint: 100 108 129;     /* #646c81 */
   --accent: 124 58 237;     /* #7c3aed */
   --accent-2: 219 39 119;   /* #db2777 */
   --on-accent: 255 255 255;
-  --success: 5 150 105;
-  --info: 2 132 199;
-  --warning: 234 88 12;
-  --danger: 220 38 38;
+  --success: 4 108 78;      /* #046c4e */
+  --info: 3 97 150;         /* #036196 */
+  --warning: 160 58 8;      /* #a03a08 */
+  --danger: 180 24 24;      /* #b41818 */
   color-scheme: light;
 }
 
@@ -104,6 +104,120 @@
 [data-theme="light"] .progress-track { @apply bg-black/10; }
 .progress-fill { @apply h-full rounded-full bg-gradient-to-r from-accent to-accent-2 transition-[width] duration-1000 ease-linear; }
 
+/* ==== DU 2.0 parts (7.18): this block is the same text in uniform.css and tailwind-components.css ==== */
+/* Prefixed du-, because apps already have a .chip, a .tl and a .card-head of their own. An app that takes one of these
+   deletes its own version in the same change. */
+
+/* Page columns: one on phones, side by side from 1024px. du-cols-main is two thirds and one third. */
+.du-stack, .du-cols-2, .du-cols-3, .du-cols-main { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1024px) {
+  .du-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .du-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .du-cols-main { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+
+/* Needs you: what to act on, first on the page. du-needs-quiet is the neutral one. */
+.du-needs {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; padding: 12px 16px;
+  border: 1px solid rgb(var(--warning) / 0.3); border-radius: 16px; background: rgb(var(--warning) / 0.1);
+}
+.du-needs > svg { color: rgb(var(--warning)); }
+.du-needs-danger { border-color: rgb(var(--danger) / 0.3); background: rgb(var(--danger) / 0.1); }
+.du-needs-danger > svg { color: rgb(var(--danger)); }
+.du-needs-quiet { border-color: rgb(var(--border)); background: rgb(var(--surface)); }
+.du-needs-quiet > svg { color: rgb(var(--muted)); }
+.du-needs-text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.du-needs-text strong { display: block; font-weight: 500; }
+
+/* Filter chips, with counts. A <button aria-pressed> or an <a aria-current>. The row scrolls sideways, never wraps. */
+.du-chips { display: flex; gap: 8px; overflow-x: auto; padding: 3px; scrollbar-width: none; }
+.du-chips::-webkit-scrollbar { display: none; }
+.du-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 9999px;
+  border: 1px solid rgb(var(--border)); background: rgb(var(--surface)); color: rgb(var(--muted));
+  font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.du-chip:hover { background: rgb(var(--surface-2)); color: rgb(var(--text)); }
+.du-chip[aria-pressed="true"], .du-chip[aria-current] { border-color: rgb(var(--accent) / 0.5); background: rgb(var(--accent) / 0.15); color: rgb(var(--text)); }
+.du-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(var(--accent) / 0.6); }
+.du-chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .du-chip { min-height: 44px; } }
+
+/* List rows: lead, main, end. In place of a table on phones. */
+.du-rows { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
+.du-row { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 16px; }
+.du-row + .du-row { border-top: 1px solid rgb(var(--border)); }
+a.du-row:hover { background: rgb(var(--surface-2) / 0.4); }
+.du-row-lead {
+  display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 12px;
+  background: rgb(var(--surface-2)); color: rgb(var(--muted));
+}
+.du-row-lead.tone-accent { background: rgb(var(--accent) / 0.15); color: rgb(var(--accent)); }
+.du-row-lead.tone-success { background: rgb(var(--success) / 0.15); color: rgb(var(--success)); }
+.du-row-lead.tone-info { background: rgb(var(--info) / 0.15); color: rgb(var(--info)); }
+.du-row-lead.tone-warning { background: rgb(var(--warning) / 0.15); color: rgb(var(--warning)); }
+.du-row-lead.tone-danger { background: rgb(var(--danger) / 0.15); color: rgb(var(--danger)); }
+.du-row-main { flex: 1; min-width: 0; }
+.du-row-title { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.du-row-sub { margin-top: 2px; font-size: 12px; line-height: 16px; color: rgb(var(--muted)); overflow-wrap: anywhere; }
+.du-row-end { display: flex; flex: none; align-items: center; gap: 8px; max-width: 50%; text-align: right; }
+.du-card-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 12px 16px; border-bottom: 1px solid rgb(var(--border));
+}
+
+/* Bulk bar: what to do with the ticked rows. Sits above the phone's bottom nav. */
+.du-bulkbar {
+  position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 20; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 8px; margin-top: 16px; padding: 10px 12px; border: 1px solid rgb(var(--border)); border-radius: 16px;
+  background: rgb(var(--surface-2)); box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5);
+}
+@media (min-width: 1024px) { .du-bulkbar { bottom: 24px; } }
+
+/* A toast with something to press: Undo (7.10). toast.js and partials/toast.html make it. */
+.toast.du-toast { display: flex; align-items: center; gap: 16px; padding-top: 4px; padding-bottom: 4px; }
+.du-toast-action {
+  flex: none; min-height: 44px; margin-right: -8px; padding: 0 8px; border: 0; border-radius: 8px; background: none;
+  color: rgb(var(--text)); font-family: inherit; font-size: 14px; font-weight: 600; text-decoration: underline;
+  text-underline-offset: 3px; cursor: pointer;
+}
+.du-toast-action:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(var(--accent) / 0.6); }
+
+/* Timeline: <ol class="du-timeline"><li><time>…</time><div>…</div></li></ol> */
+.du-timeline { margin: 0; padding: 0; list-style: none; }
+.du-timeline > li { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 32px; padding-bottom: 16px; overflow-wrap: anywhere; }
+.du-timeline > li::before { content: ""; position: absolute; left: 59px; top: 5px; width: 10px; height: 10px; border-radius: 9999px; background: rgb(var(--accent)); }
+.du-timeline > li:not(:last-child)::after { content: ""; position: absolute; left: 63px; top: 19px; bottom: -1px; width: 2px; background: rgb(var(--border)); }
+.du-timeline > li:last-child { padding-bottom: 0; }
+.du-timeline time { font-size: 12px; line-height: 20px; text-align: right; color: rgb(var(--muted)); font-variant-numeric: tabular-nums; }
+
+/* Bar rows: label, bar, value. The inner bar's width is the share: <i style="width:40%"></i> */
+.du-bar { display: grid; grid-template-columns: minmax(70px, 120px) minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px 0; font-size: 13px; line-height: 20px; }
+.du-bar-track { overflow: hidden; height: 8px; border-radius: 9999px; background: rgb(var(--surface-2)); }
+.du-bar-track > i { display: block; height: 100%; border-radius: 9999px; background: rgb(var(--accent)); }
+
+/* Names and values: <dl class="du-kv"><dt>…</dt><dd>…</dd></dl> */
+.du-kv { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.du-kv dt { color: rgb(var(--muted)); }
+.du-kv dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Settings: one readable column of cards */
+.du-settings { display: grid; gap: 16px; max-width: 720px; grid-template-columns: minmax(0, 1fr); }
+.du-settings > .banner { margin: 0; }
+
+/* The sign-in page, outside the shell: <body class="du-signin"><main class="card card-pad stack"> */
+.du-signin { display: grid; place-items: center; box-sizing: border-box; min-height: 100vh; padding: calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
+@supports (min-height: 100dvh) { .du-signin { min-height: 100dvh; } }
+.du-signin > main { box-sizing: border-box; width: 100%; max-width: 380px; }
+.du-signin .btn { width: 100%; }
+.du-signin-brand { display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.025em; }
+.du-signin-brand img { width: 40px; height: 40px; }
+
+/* The icon and name in the phone's top bar */
+.topbar-brand { margin: 0; padding: 0; font-size: 16px; }
+.topbar-brand img { width: 28px; height: 28px; }
+/* ==== end of the DU 2.0 parts ==== */
+
 /* ------------------------------------------------------------ scrollbars */
 @supports (-moz-appearance: none) { * { scrollbar-width: thin; scrollbar-color: rgb(var(--faint) / 0.45) transparent; } }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
@@ -147,7 +261,7 @@
 .about-grid { display: grid; gap: 24px; }
 @media (min-width: 1024px) { .about-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .about-id { display: flex; align-items: center; gap: 12px; }
-.about-id img { width: 40px; height: 40px; border-radius: var(--r-sm); }
+.about-id img { width: 40px; height: 40px; border-radius: 8px; }
 .about-name { font-size: 18px; line-height: 28px; font-weight: 600; }
 .kv-list { margin: 20px 0 0; font-size: 14px; line-height: 20px; }
 .card-pad > .h2 + .kv-list { margin-top: 16px; }
