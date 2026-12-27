@@ -112,7 +112,7 @@ The numbers in brackets are contrast ratios for the button text, checked in each
 
 | Category | Custom apps |
 |---|---|
-| Media | Binge Stats, The Back Room, PodBridge, Pinnarr |
+| Media | Binge Stats, The Back Room, PodBridge, Pinnarr, Headroom, Pitwall |
 | Downloads | Encore, iPlayer Downloader |
 | Infrastructure | claude-ops, SafeHarbour, DoorMan |
 | Home | HomeForm, Vital Signs |
@@ -464,7 +464,7 @@ There are 82 glyphs in `glyphs/`. Binge Stats' set is the core; the rest were ad
 | Direction | `chevron-up` `chevron-down` `chevron-left` `chevron-right` |
 | Status | `info` `alert` `check-circle` `bolt` `buffer` `clock` `calendar` |
 | Media and playback | `play` `pause` `stop` `tv` `film` `image` `music` |
-| Devices and network | `device` `monitor` `server` `chip` `lan` `wan` `door` `headset` |
+| Devices and network | `device` `monitor` `server` `chip` `lan` `wan` `door` `headset` (a VR headset) `headphones` `mic` |
 | Maps and outdoors | `map` `route` `pin` `paw` |
 | Weather | `sun` `cloud` `rain` `wind` `thermometer` |
 | Theme | `sun` `moon` `monitor` |
@@ -498,6 +498,7 @@ Use the same glyph for the same idea in every app:
 | Undo the last change | `undo` | Move to another folder | `move` |
 | A folder / a file | `folder` / `file` | A text document / an archive (zip) | `file-text` / `archive` |
 | List view (beside `grid` for grid view) | `list` | A 3D model (3MF, STL) | `cube` |
+| A voice in your ear, a voice radio | `headphones` | A microphone, talking to the app | `mic` |
 
 ### 9.5 Adding a glyph
 
@@ -721,3 +722,4 @@ health = "http://127.0.0.1:8765/healthz" # anything below 500 counts as up
 | 2026-12-08 | `du_api.py`'s bad-token lockout trusted `CF-Connecting-IP` from anyone, so a LAN client could send a new made-up one with each try, get a fresh counter and dodge the lockout. It now trusts the header only when `remote_addr` is the tunnel's connector (`DU_TUNNEL_PEER`, default 192.168.4.122, or `init_api(..., tunnel_peer=)`), else uses `remote_addr`; requests from the connector are keyed as before, and `API_PUBLIC=0` still refuses any request carrying the header. `APP-STANDARD.md` 4 gives the rule for every app's own lockout (`<APP>_TUNNEL_PEER`), and `check_du_api.py` covers it. Apps get `du_api.py` on the next update; their own `auth.py` needs the fix by hand (`COMPLIANCE.md`). | Encore, Steve, Vital Signs (their own lockouts already follow the rule) |
 | 2026-12-14 | No zoom on focus (16), from Box Office: iOS zooms into any text field under 16px when it's tapped, and ours were 14px. `uniform.css` and `tailwind-components.css` make every input, select and textarea 16px on `pointer: coarse`, with `!important` so no app style can undo it. Never `maximum-scale` or `user-scalable=no`, which block pinch zoom. Control Room, Exit Lane and Beat Mapper had design files copied by hand (about v1.22) and no updater: each now has `/etc/design-uniformity/<app>.toml` and the nightly sync. | Every app with the updater (20), Control Room, Exit Lane and Beat Mapper included; claude-ops by hand |
 | 2026-12-15 | `APP-STANDARD.md` 4, the client's address for every lockout, from the sweep that found seven apps missed on 8 Dec (`COMPLIANCE.md` v1.32 and v1.26): the test also sends made-up `X-Forwarded-For`; the app's own `<APP>_TUNNEL_PEER` goes to `init_api(..., tunnel_peer=)` so one setting moves every lockout; checks that only refuse a request carrying the header stay as they are; an ASGI server compares the real socket peer, with `ProxyHeadersMiddleware` inside the lockout and uvicorn's `proxy_headers` off. Wording only: no design file changes. | FileBox, Load In (the rest: `COMPLIANCE.md` v1.35) |
+| 2026-12-27 | The `headphones` and `mic` glyphs (9.3, 9.4), from Pitwall's Windows app. `headset` is a VR headset, so it isn't for sound. | – |
