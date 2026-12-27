@@ -25,6 +25,16 @@ SIZE_RE = re.compile(r"^(\d{2,5})x(\d{2,5})$")
 EVENT_NAMES = [t for t in events.TYPES if t.startswith("playback.") or t == "arrival"]   # what changes this page
 
 
+@bp.after_request
+def _policy(resp):
+    """Display pages are for other screens to show in a frame (Vital Signs, kiosks), so any site may. They only read,
+    and a frame on another site gets the token in the URL or nothing: the admin's cookie isn't sent there."""
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "form-action 'none'; base-uri 'self'; frame-ancestors *")
+    return resp
+
+
 def register(core) -> None:
     core.add_display("now-playing", "Now playing", ["320x240", "800x480", "1920x1080"])
 

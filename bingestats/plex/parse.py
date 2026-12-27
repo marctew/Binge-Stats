@@ -343,6 +343,7 @@ def parse_library_item(m: dict) -> dict:
         "thumb": _s(m.get("thumb")),
         "art": _s(m.get("art")) or _s(m.get("grandparentArt")),
         "size_bytes": size,
+        "file_path": _s((media.get("Part") or [{}])[0].get("file")) if t in ("movie", "episode") else None,
         "video_codec": _s(media.get("videoCodec")),
         "video_resolution": _media_resolution(media) if media.get("videoCodec") else None,
         "video_dynamic_range": None,   # needs per-item metadata; filled from plays where known

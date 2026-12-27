@@ -1,10 +1,12 @@
 """Sign-in to APP-STANDARD 4 and 9: the login lockout and the admin's generation."""
+import threading
+import time
+
 import pytest
 
 from bingestats import db
-from bingestats.services import accounts, auth, lockout
-from tests.conftest import Browser
-from tests.test_viewers import ALEX, people  # noqa: F401  (fixture)
+from bingestats.services import accounts, auth, lockout, settings
+from tests.conftest import ALEX, Browser
 
 TUNNEL = {"CF-Connecting-IP": "203.0.113.9"}
 
@@ -44,9 +46,9 @@ def test_five_failures_lock_for_fifteen_minutes(conn):
     keys = lockout.keys("1.2.3.4", "Marc")
     assert keys == ["ip:1.2.3.4", "user:marc"]
     for i in range(4):
-        lockout.failed(conn, keys, now=1000 + i)
+        lockout.begin(conn, keys, now=1000 + i)
         assert lockout.wait_s(conn, keys, now=1000 + i) == 0
-    lockout.failed(conn, keys, now=1010)
+    lockout.begin(conn, keys, now=1010)
     assert lockout.wait_s(conn, keys, now=1010) == 900
     assert lockout.wait_s(conn, keys, now=1909) == 1
     assert lockout.wait_s(conn, keys, now=1910) == 0
@@ -55,8 +57,8 @@ def test_five_failures_lock_for_fifteen_minutes(conn):
 def test_failures_outside_the_window_start_again(conn):
     keys = lockout.keys("1.2.3.4", "marc")
     for i in range(4):
-        lockout.failed(conn, keys, now=1000 + i)
-    lockout.failed(conn, keys, now=1000 + 15 * 60 + 1)     # the first four are stale
+        lockout.begin(conn, keys, now=1000 + i)
+    lockout.begin(conn, keys, now=1000 + 15 * 60 + 1)     # the first four are stale
     assert lockout.wait_s(conn, keys, now=2000) == 0
 
 
@@ -96,12 +98,32 @@ def test_lockout_per_username(app, admin):
     assert r.status_code == 429
 
 
-def test_a_viewer_is_locked_out_too(app, admin, people):  # noqa: F811
+def test_a_viewer_is_locked_out_too(app, admin, people):
     accounts.set_password(people, ALEX, "alex-password")
     for _ in range(5):
         _login(app, "alexp", "nope", addr="10.0.0.1")
     _, r = _login(app, "alexp", "alex-password", addr="10.0.0.2")
     assert r.status_code == 429
+
+
+def test_guesses_sent_all_at_once_are_counted_too(app, admin, monkeypatch):
+    """Checking a password is slow on purpose, so guesses that arrive together mustn't each see a clean count."""
+    checked, lock = [], threading.Lock()
+
+    def slow(_conn, _username, password):
+        with lock:
+            checked.append(password)
+        time.sleep(0.3)
+        return False
+    monkeypatch.setattr(auth, "check_login", slow)
+    statuses = []
+
+    def guess(i):
+        statuses.append(_login(app, f"user{i}", f"guess {i}")[1].status_code)
+    threads = [threading.Thread(target=guess, args=(i,)) for i in range(12)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(checked) == lockout.MAX_FAILURES and statuses.count(429) == 7
 
 
 def test_success_resets_the_count(app, admin):
@@ -142,7 +164,7 @@ def test_a_session_from_before_the_upgrade_signs_in_again(app, admin):
     assert b.get("/settings").status_code == 302
 
 
-def test_viewer_sessions_keep_their_own_version(app, admin, people):  # noqa: F811
+def test_viewer_sessions_keep_their_own_version(app, admin, people):
     accounts.set_password(people, ALEX, "alex-password")
     b, r = _login(app, "alexp", "alex-password")
     assert r.status_code == 302
@@ -150,3 +172,39 @@ def test_viewer_sessions_keep_their_own_version(app, admin, people):  # noqa: F8
     assert b.get("/me").status_code == 200
     with b.client.session_transaction() as s:
         assert "admin_gen" not in s and s["viewer_v"] == accounts.get(people, ALEX)["updated_at"]
+
+
+# -- first run, and the headers -----------------------------------------------------------------
+
+def test_setup_only_works_from_the_home_network(app):
+    c = app.test_client()
+    assert c.get("/setup", environ_base={"REMOTE_ADDR": "192.168.4.20"}).status_code == 200
+    assert c.get("/setup", environ_base={"REMOTE_ADDR": "81.2.69.160"}).status_code == 403
+    assert c.get("/setup", headers=TUNNEL, environ_base={"REMOTE_ADDR": "192.168.4.122"}).status_code == 403
+    assert c.post("/setup", headers=TUNNEL).status_code == 403
+
+
+def _sources(resp, name):
+    policy = dict(d.strip().split(" ", 1) for d in resp.headers["Content-Security-Policy"].split(";"))
+    return policy[name].split()
+
+
+def test_security_headers(app, admin):
+    r = app.test_client().get("/login")
+    assert _sources(r, "frame-ancestors") == ["'none'"] and r.headers["X-Frame-Options"] == "DENY"
+    assert _sources(r, "default-src") == _sources(r, "connect-src") == ["'self'"]
+    assert r.headers["X-Content-Type-Options"] == "nosniff" and r.headers["Referrer-Policy"] == "same-origin"
+    assert "https://tile.openstreetmap.org" in _sources(r, "img-src")
+
+
+def test_the_policy_allows_the_map_tiles_in_settings(app, admin):
+    settings.set(admin, "map.tile_url", "https://{s}.tiles.example.com:8443/{z}/{x}/{y}.png?key=abc")
+    assert _sources(app.test_client().get("/login"), "img-src") == ["'self'", "data:", "https://*.tiles.example.com:8443"]
+    settings.set(admin, "map.tile_url", "https://tiles.example.com; script-src *//{z}.png")     # can't add to the policy
+    assert _sources(app.test_client().get("/login"), "img-src") == ["'self'", "data:"]
+
+
+def test_display_pages_can_be_framed(app, app_conn):
+    r = app.test_client().get("/display/now-playing")
+    assert _sources(r, "frame-ancestors") == ["*"] and "X-Frame-Options" not in r.headers
+    assert r.headers["Referrer-Policy"] == "no-referrer"

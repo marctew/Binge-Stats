@@ -13,6 +13,8 @@
     if (dark && tiles.osm) el.classList.add("map-dark");
     const map = L.map(el, { zoomControl: true, attributionControl: true, scrollWheelZoom: false, worldCopyJump: true });
     L.tileLayer(tiles.url || "https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      // The pages send no Referer to other sites (du_web), and OpenStreetMap refuses tiles asked for without one.
+      referrerPolicy: "strict-origin-when-cross-origin",
       maxZoom: 12, attribution: tiles.attribution || "&copy; OpenStreetMap contributors",
     }).addTo(map);
     if (!pts.length) { map.setView([54, -2], 4); return; }

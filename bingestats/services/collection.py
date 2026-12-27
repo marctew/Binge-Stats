@@ -18,6 +18,8 @@ import io
 import sqlite3
 from collections import defaultdict
 
+from . import headroom
+
 # Re-encoding H.264 to HEVC at the same quality typically lands at roughly half
 # the size; older codecs save more. A planning estimate, not a promise.
 SAVING = {"h264": 0.5, "mpeg2video": 0.75, "vc1": 0.6, "mpeg4": 0.6, "msmpeg4v3": 0.6, "wmv3": 0.6}
@@ -84,28 +86,35 @@ def makeup(conn: sqlite3.Connection, library_id: int | None = None, kind: str | 
 
 def reencode(conn: sqlite3.Connection, library_id: int | None = None, kind: str | None = None,
              limit: int | None = 100) -> list[dict]:
-    """Biggest wins first. Films one by one; shows rolled up per show."""
+    """Biggest wins first. Films one by one; shows rolled up per show. `converted` is how many of the row's files
+    HeadRoom has already done, in any codec, and `saved` what that saved. An old-codec file it has done is one Plex
+    hasn't read again yet, so it's out of the saving to come."""
     where, params = _scope(library_id, kind)
     codecs = tuple(SAVING)
     rows = conn.execute(
         f"SELECT m.rating_key, m.type, m.title, m.year, m.thumb, m.video_codec, m.video_resolution, m.size_bytes, "
-        f"m.grandparent_rating_key, m.grandparent_title, l.name AS library_name FROM media_items m "
+        f"m.file_path, m.grandparent_rating_key, m.grandparent_title, l.name AS library_name FROM media_items m "
         f"LEFT JOIN libraries l ON l.id = m.library_id WHERE {where} AND lower(m.video_codec) IN "
         f"({','.join('?' * len(codecs))})", params + list(codecs)).fetchall()
     shows: dict[int, dict] = {}
     out = []
+    done = headroom.Conversions(conn)
     for r in rows:
         size = r["size_bytes"] or 0
-        save = size * SAVING[(r["video_codec"] or "").lower()]
+        saved = done.saved(r["file_path"])
+        save = 0 if saved is not None else size * SAVING[(r["video_codec"] or "").lower()]
         if r["type"] == "movie":
             out.append({"rating_key": r["rating_key"], "type": "movie", "title": r["title"], "year": r["year"],
                         "thumb": r["thumb"], "codec": r["video_codec"], "resolution": r["video_resolution"],
-                        "files": 1, "bytes": size, "saving": int(save), "library_name": r["library_name"]})
+                        "files": 1, "bytes": size, "saving": int(save), "library_name": r["library_name"],
+                        "converted": int(saved is not None), "saved": saved or 0,
+                        "headroom_q": headroom.search_for(r["file_path"])})
         else:
             s = shows.setdefault(r["grandparent_rating_key"], {
                 "rating_key": r["grandparent_rating_key"], "type": "show", "title": r["grandparent_title"],
                 "year": None, "thumb": None, "codecs": set(), "resolutions": set(), "files": 0, "bytes": 0,
-                "saving": 0.0, "library_name": r["library_name"]})
+                "saving": 0.0, "library_name": r["library_name"], "converted": 0, "saved": 0,
+                "headroom_q": headroom.search_for(r["file_path"], whole_show=True)})
             s["codecs"].add(r["video_codec"])
             s["resolutions"].add(_norm_res(r["video_resolution"]))
             s["files"] += 1
@@ -118,6 +127,13 @@ def reencode(conn: sqlite3.Connection, library_id: int | None = None, kind: str 
             for m in conn.execute(f"SELECT rating_key, title, thumb, year FROM media_items WHERE rating_key IN "
                                   f"({','.join('?' * len(chunk))})", chunk):
                 shows[m["rating_key"]].update(thumb=m["thumb"], year=m["year"], title=m["title"] or shows[m["rating_key"]]["title"])
+    if shows and done:
+        for r in conn.execute(f"SELECT m.grandparent_rating_key, m.file_path FROM media_items m WHERE {where} "
+                              "AND m.type = 'episode' AND m.file_path IS NOT NULL", params):
+            saved = done.saved(r["file_path"]) if r["grandparent_rating_key"] in shows else None
+            if saved is not None:
+                shows[r["grandparent_rating_key"]]["converted"] += 1
+                shows[r["grandparent_rating_key"]]["saved"] += saved
     for s in shows.values():
         codecs, resolutions = s.pop("codecs"), s.pop("resolutions")
         out.append({**s, "codec": ", ".join(sorted(c for c in codecs if c)),
@@ -194,7 +210,7 @@ def gaps(conn: sqlite3.Connection, library_id: int | None = None, limit: int | N
                           f"WHERE {where} AND m.season_index IS NOT NULL AND m.episode_index IS NOT NULL", params):
         eps[r[0]][r[1]].add(r[2])
     shows = {r["rating_key"]: r for r in conn.execute(
-        "SELECT rating_key, title, year, thumb, library_id FROM media_items WHERE type = 'show' AND is_present = 1")}
+        "SELECT rating_key, title, year, thumb, library_id, tmdb_id FROM media_items WHERE type = 'show' AND is_present = 1")}
     out = []
     for show_rk, seasons in eps.items():
         real = sorted(s for s in seasons if 1 <= s < MAX_SEASON_FOR_GAPS)
@@ -220,7 +236,7 @@ def gaps(conn: sqlite3.Connection, library_id: int | None = None, limit: int | N
         complete = have / (have + missing + len(missing_seasons) * max(1, have // len(real)))
         out.append({"rating_key": show_rk, "title": info["title"] if info else f"Show {show_rk}",
                     "year": info["year"] if info else None, "thumb": info["thumb"] if info else None,
-                    "missing_seasons": missing_seasons, "holes": holes, "missing_episodes": missing,
+                    "tmdb_id": info["tmdb_id"] if info else None, "missing_seasons": missing_seasons, "holes": holes, "missing_episodes": missing,
                     "have_episodes": have, "complete_pct": min(99, int(complete * 100))})   # never "100%" with a hole
     out.sort(key=lambda x: (-x["complete_pct"], -x["have_episodes"], x["title"] or ""))
     return out[:limit] if limit else out

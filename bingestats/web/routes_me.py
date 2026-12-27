@@ -11,7 +11,7 @@ from datetime import datetime
 from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request,
                    session, url_for)
 
-from ..services import accounts, activity, binges, completion, history, libraries, settings, stats, wrapped
+from ..services import accounts, activity, binges, completion, history, libraries, pin_lists, settings, stats, wrapped
 
 bp = Blueprint("me", __name__, url_prefix="/me")
 
@@ -44,6 +44,7 @@ def home():
         top_movies=stats.top(conn, yr, kind="movies", metric="watch_time", limit=6, user_id=uid)["items"],
         user_binges=binges.longest(conn, user_id=uid, limit=5), binge_totals=binges.totals(conn, user_id=uid),
         shows=completion.summary(conn, uid), rows=rows, more=bool(cursor),
+        next_up=pin_lists.next_up(conn, uid),
         has_wrapped=year in wrapped.years(conn, uid))
 
 
@@ -52,12 +53,15 @@ def history_page():
     conn, uid = _db(), _uid()
     f = history.HistoryFilter.from_args(request.args)
     f.user_id = uid                       # whatever the query string says
-    rows, cursor = history.list_history(conn, f, settings.get(conn, "ui.timezone"))
-    ctx = {"rows": rows, "cursor": cursor, "f": f, "viewer": True, "compact": True,
+    tz = settings.get(conn, "ui.timezone")
+    rows, cursor = history.list_history(conn, f, tz)
+    f.user_id = None                      # and not in the links below: it's always them
+    ctx = {"rows": rows, "cursor": cursor, "f": f, "days": True, "viewer": True, "compact": True,
            "parts_ep": "me.history_parts", "more_ep": "me.history_page"}
     if request.headers.get("HX-Request") and request.args.get("before"):
         return render_template("partials/history_rows.html", **ctx)
-    return render_template("pages/me_history.html", media_types=history.MEDIA_TYPES, **ctx)
+    return render_template("pages/me_history.html", media_types=history.MEDIA_TYPES, decisions=history.DECISIONS,
+                           chips=history.chips(f, tz), **ctx)
 
 
 @bp.route("/history/<int:play_id>/parts")

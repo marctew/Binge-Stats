@@ -1,6 +1,5 @@
 """Pins and the pinned calendar (docs/specs/pins.md): episode state, sync, the service and the pages."""
 import json
-import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -273,7 +272,9 @@ def test_migration_10(tmp_path, monkeypatch):
 # -- pages -----------------------------------------------------------------------------------
 
 @pytest.fixture
-def site(logged_in, app_conn):
+def site(logged_in, app_conn, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(pins, "time", SimpleNamespace(time=lambda: NOW))     # the library's dates are around NOW
     connect(app_conn)
     library(app_conn)
     return logged_in
@@ -429,7 +430,7 @@ def test_condense():
 def test_calendar_rows_a_season_drop_once(site, app_conn):
     pins.pin(app_conn, OWNER, 222)                                     # "Sonarr Only", series 2
     for n in range(1, 7):
-        app_conn.execute("INSERT INTO sonarr_episodes VALUES (2, 2, ?, ?, ?, 0, 1)", (n, f"Ep {n}", int(time.time()) + 3 * D))
+        app_conn.execute("INSERT INTO sonarr_episodes VALUES (2, 2, ?, ?, ?, 0, 1)", (n, f"Ep {n}", NOW + 3 * D))
     cal = pins.calendar(app_conn, OWNER)
     [row] = [r for d in cal["agenda"] for r in d["episodes"]]
     assert row["count"] == 6 and (row["ep_first"], row["ep_last"]) == (1, 6)

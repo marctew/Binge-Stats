@@ -530,7 +530,20 @@ CREATE TABLE login_lockout (
 """)
 
 
-MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15, _m16, _m17, _m18]
+def _m19(conn: sqlite3.Connection) -> None:
+    """HeadRoom's conversions, and where Plex says each film's and episode's file is, to match them by."""
+    _run_script_in_tx(conn, """
+ALTER TABLE media_items ADD COLUMN file_path TEXT;
+CREATE TABLE headroom_conversions (
+  id TEXT PRIMARY KEY, at INTEGER NOT NULL, file_key TEXT NOT NULL,
+  old_bytes INTEGER, new_bytes INTEGER, saved_bytes INTEGER
+);
+CREATE INDEX headroom_conversions_file ON headroom_conversions(file_key);
+CREATE INDEX headroom_conversions_at ON headroom_conversions(at);
+""")
+
+
+MIGRATIONS = [_m1, _m2, _m3, _m4, _m5, _m6, _m7, _m8, _m9, _m10, _m11, _m12, _m13, _m14, _m15, _m16, _m17, _m18, _m19]
 LATEST = len(MIGRATIONS)
 
 

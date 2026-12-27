@@ -16,7 +16,7 @@
 {% elif not ready %}
 <div class="card p-8 text-center text-sm text-muted">SABnzbd is set up but hasn't been read yet. It happens within a few minutes, or use "Save and read now" in Settings.</div>
 {% else %}
-{% set q = d.queue or {} %}
+{% set q = d.queue or {'items': 0} %}
 <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
   {{ stat_tile('Today', d.today | filesize, (q.status or 'Idle') ~ ((' · ' ~ q['items'] ~ ' queued') if q['items'] else ''), 'download', 'accent') }}
   {{ stat_tile('Last 7 days', d.week | filesize, None, 'history', 'play') }}

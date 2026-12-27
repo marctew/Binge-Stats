@@ -3,6 +3,7 @@
 {% from "macros/charts.html" import chart_scripts, chart_card %}
 {% from "macros/media.html" import section_title, binge_list, completion_list %}
 {% from "macros/icons.html" import icon %}
+{% from "macros/home.html" import next_up as next_up_row with context %}
 {% block title %}{{ user.name }} · Binge Stats{% endblock %}
 {% block head %}{{ chart_scripts() }}{% endblock %}
 {% block content %}
@@ -36,7 +37,9 @@
 </div>
 {% endif %}
 
-<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+{{ next_up_row(next_up, viewer=True) }}
+
+<div class="mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
   {{ stat_tile('Today', totals.today.watch_time_s | duration(True), totals.today.plays | plural('play'), 'play', 'accent') }}
   {{ stat_tile('Last 30 days', totals.month.watch_time_s | duration(True), totals.month.plays | plural('play'), 'history', 'play') }}
   {{ stat_tile('All time', totals.all.watch_time_s | duration(True), totals.all.titles | plural('title'), 'tv', 'stream') }}

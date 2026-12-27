@@ -62,9 +62,15 @@ DEFAULTS: dict[str, Any] = {
     "sabnzbd.moved_at": 0.0,       # set by the web process after a move; the download watcher rereads the queue
     "boxoffice.url": "",             # Box Office: Requested by (read) and deleting from Find space (write token)
     "boxoffice.token": "",
+    "boxoffice.link_url": "",        # address for "Ask in Box Office" links; blank uses the URL above
     "boxoffice.user_map": {},        # Box Office name -> Binge user id (or null: nobody)
     "boxoffice.last_sync_at": 0,
     "boxoffice.status": {},          # written by the worker: {"ok", "error", "at", "requests"}
+    "headroom.url": "",              # HeadRoom: which files it has converted (read token)
+    "headroom.token": "",
+    "headroom.link_url": "",
+    "headroom.last_sync_at": 0,
+    "headroom.status": {},           # written by the worker: {"ok", "error", "at", "conversions", "version"}
     "arr.sync_h": 3,
     "arr.last_sync_at": 0,
     "tmdb.api_key": "",              # TMDB API key or read access token, for the season outlook
@@ -86,7 +92,7 @@ DEFAULTS: dict[str, Any] = {
 STRING_LISTS = {"auth.sso_subs"}   # lists of strings; every other list is of ids
 SECRET_KEYS = {"plex.token", "plex.pending_token", "mqtt.password", "wrapped.server_salt",
                "sonarr.api_key", "radarr.api_key", "sabnzbd.api_key", "tmdb.api_key",
-               "boxoffice.token"}
+               "boxoffice.token", "headroom.token"}
 
 # Bounds for numeric settings edited in the UI.
 BOUNDS: dict[str, tuple[int, int]] = {

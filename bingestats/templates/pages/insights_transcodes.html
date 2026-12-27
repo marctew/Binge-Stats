@@ -44,6 +44,8 @@
               {% if c.rating_key %}<a href="{{ url_for('ui.item_page', rating_key=c.rating_key) }}" class="block truncate font-medium hover:text-accent">{{ c.title }}</a>
               {% else %}<div class="truncate font-medium">{{ c.title }}</div>{% endif %}
               <div class="truncate text-xs text-muted md:hidden">{{ c.video_codec | codec }} · {{ c.audio_codec | codec }}</div>
+              {% if c.saved is not none %}<div class="text-xs text-play">Converted by HeadRoom{% if c.saved > 0 %} · {{ c.saved | filesize }} saved{% endif %}</div>
+              {% else %}{% set away = headroom_url(c.headroom_q) %}{% if away %}<a href="{{ away }}" target="_blank" rel="noopener" class="text-xs text-accent hover:underline">Open in HeadRoom</a>{% endif %}{% endif %}
               {% if not c.in_library %}<div class="text-xs text-faint">no longer in the library</div>{% endif %}
             </div>
           </div>

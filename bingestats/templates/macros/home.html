@@ -1,0 +1,40 @@
+{# Home's Next up row (services/pin_lists.next_up): the next episode of each pinned show that's waiting. Same for the
+   admin and a viewer, on their own pins. up: None hides it. #}
+{% from "macros/icons.html" import icon %}
+{% from "macros/ui.html" import poster %}
+{% macro next_up(up, viewer=False) -%}
+{% if up is not none %}
+<section class="mt-6" aria-labelledby="next-up">
+  <div class="mb-2 flex items-baseline justify-between gap-3">
+    <h2 id="next-up" class="text-sm font-semibold">Next up</h2>
+    {% if up.total %}<a href="{{ url_for('me.ready_page' if viewer else 'pins.ready_page') }}" class="text-xs text-muted hover:text-text">All {{ up.total }} →</a>{% endif %}
+  </div>
+  {% if up.rows %}
+  <ul class="scroll-fade -mx-1 flex snap-x scroll-px-1 gap-3 overflow-x-auto px-1 pb-1">
+    {% for r in up.rows %}
+    <li class="w-28 shrink-0 snap-start sm:w-32">
+      {% set tag = 'a' if r.plex_url else 'div' %}
+      <{{ tag }}{% if r.plex_url %} href="{{ r.plex_url }}" target="_blank" rel="noopener" title="Open {{ r.show }} {{ r.next_code }} in Plex"{% endif %} class="group block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+        <div class="relative">
+          {{ poster(r.thumb, '', 'w-full', 'poster', 300) }}
+          {% if r.new %}<span class="absolute left-1.5 top-1.5 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white">New</span>{% endif %}
+          {% if r.waiting > 1 %}<span class="absolute bottom-1.5 right-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white">{{ r.waiting }} waiting</span>{% endif %}
+        </div>
+        <div class="mt-2 truncate text-sm font-medium{{ ' group-hover:text-accent' if r.plex_url }}">{{ r.show }}</div>
+        <div class="truncate text-xs text-muted">{{ r.next_code }}{% if r.next_title %} · {{ r.next_title }}{% endif %}</div>
+        {% if r.plex_url %}<div class="mt-0.5 text-xs text-accent">Open in Plex</div>{% endif %}
+      </{{ tag }}>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif up.pins %}
+  <div class="card p-4 text-sm text-muted">You're up to date: nothing new to watch from your pinned shows.</div>
+  {% else %}
+  <div class="card flex flex-wrap items-center justify-between gap-3 p-4">
+    <p class="min-w-0 flex-1 basis-52 text-sm text-muted">Pin the shows you follow, and the next episode of each waits here.</p>
+    <a href="{{ url_for('me.shows_page' if viewer else 'pins.shows_page') }}" class="btn-ghost">{{ icon('pin', 'h-4 w-4') }} Pin shows</a>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+{%- endmacro %}

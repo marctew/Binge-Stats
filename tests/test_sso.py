@@ -6,9 +6,8 @@ import pytest
 from flask import redirect
 
 from bingestats import create_app, du_auth
-from bingestats.services import accounts, auth, lockout, settings, sso
-from tests.conftest import Browser
-from tests.test_viewers import ALEX, people  # noqa: F401  (fixture)
+from bingestats.services import accounts, auth, settings, sso
+from tests.conftest import ALEX, Browser
 
 ISSUER = "https://auth.marctew.co.uk"
 END_SESSION = ISSUER + "/api/oidc/end-session"
@@ -92,7 +91,8 @@ def test_the_button_shows_and_the_password_button_steps_back(app, logged_in, on)
     page = _new_browser(app).get("/login").data.decode()
     assert "Sign in with Pocket ID" in page and 'action="/auth/sso"' in page
     assert re.search(r'<button class="btn-ghost w-full">Sign in</button>', page)
-    assert "Content-Security-Policy" not in logged_in.client.get("/login").headers   # Binge sends none
+    policy = logged_in.client.get("/login").headers["Content-Security-Policy"]
+    assert f"form-action 'self' {ISSUER}" in policy                  # or the button silently does nothing
     assert "Link Pocket ID" in logged_in.get("/settings").data.decode()
 
 
@@ -207,7 +207,7 @@ def test_lockout_still_applies_to_passwords_with_sso_on(app, logged_in, on, app_
 # -- viewers ------------------------------------------------------------------------------------
 
 @pytest.fixture
-def viewer(app, logged_in, people, on):  # noqa: F811
+def viewer(app, logged_in, people, on):
     accounts.set_password(people, ALEX, "alex-password")
     b = _new_browser(app)
     assert b.post("/login", {"username": "alexp", "password": "alex-password"}).status_code == 302

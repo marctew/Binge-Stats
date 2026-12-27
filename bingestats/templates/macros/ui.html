@@ -35,10 +35,10 @@
   <div class="flex items-start justify-between gap-3">
     <div class="min-w-0">
       <div class="text-xs font-medium uppercase tracking-wide text-muted">{{ label }}</div>
-      <div class="mt-1.5 whitespace-nowrap text-xl font-semibold tabular-nums sm:text-3xl">{{ value }}</div>
-      {% if sub %}<div class="mt-1 truncate text-xs text-muted">{{ sub }}</div>{% endif %}
+      <div class="mt-1.5 text-xl font-semibold tabular-nums sm:whitespace-nowrap sm:text-3xl">{{ value }}</div>
+      {% if sub %}<div class="mt-1 line-clamp-2 text-xs text-muted" title="{{ sub }}">{{ sub }}</div>{% endif %}
     </div>
-    {% if icon_name %}<div class="rounded-xl bg-{{ tone }}/15 p-2 text-{{ tone }}">{{ icon(icon_name, 'h-5 w-5') }}</div>{% endif %}
+    {% if icon_name %}<div class="hidden shrink-0 rounded-xl sm:block bg-{{ tone }}/15 p-2 text-{{ tone }}">{{ icon(icon_name, 'h-5 w-5') }}</div>{% endif %}
   </div>
 </div>
 {%- endmacro %}

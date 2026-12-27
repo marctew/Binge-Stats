@@ -125,6 +125,7 @@ def sonarr_gaps(conn: sqlite3.Connection, limit: int | None = None) -> list[dict
         have = s["episode_file_count"] or 0
         p = plex.get(s["tvdb_id"])
         out.append({"series_id": s["id"], "title": s["title"], "year": s["year"], "status": s["status"],
+                    "tmdb_id": s["tmdb_id"],
                     "ended": bool(s["ended"]), "holes": holes, "missing_episodes": n, "have_episodes": have,
                     "complete_pct": min(99, int(have / (have + n) * 100)) if have + n else 0,
                     "rating_key": p["rating_key"] if p else None, "thumb": p["thumb"] if p else None,
@@ -312,6 +313,15 @@ def plex_url(conn: sqlite3.Connection, rating_key) -> str | None:
         return None
     key = quote(f"/library/metadata/{rating_key}", safe="")
     return f"https://app.plex.tv/desktop/#!/server/{srv['machine_id']}/details?key={key}"
+
+
+def boxoffice_url(conn: sqlite3.Connection, kind: str, tmdb_id=None, rating_key=None) -> str | None:
+    """Box Office's page for a film or show ("film" or "tv"), where it can be asked for: only ever a link. By TMDB id,
+    else by Plex key, which Box Office looks up itself. None without Box Office, or anything to find it by."""
+    if not (settings.get(conn, "boxoffice.url") and (tmdb_id or rating_key)):
+        return None
+    base = (settings.get(conn, "boxoffice.link_url") or settings.get(conn, "boxoffice.url")).rstrip("/")
+    return f"{base}/{kind}/{int(tmdb_id)}" if tmdb_id else f"{base}/library/open/{int(rating_key)}"
 
 
 def item_links(conn: sqlite3.Connection, item: dict) -> list[dict]:

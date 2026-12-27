@@ -3,6 +3,7 @@
 {% from "macros/charts.html" import chart_scripts, chart_card, top_list %}
 {% from "macros/media.html" import poster_card, section_title %}
 {% from "macros/icons.html" import icon %}
+{% from "macros/home.html" import next_up as next_up_row with context %}
 {% block title %}Binge Stats{% endblock %}
 {% block head %}{{ chart_scripts() }}{% endblock %}
 {% block content %}
@@ -30,6 +31,8 @@
 <div hx-get="{{ url_for('ui.dashboard_now') }}" hx-trigger="every 5s [!document.body.dataset.hold]" hx-swap="innerHTML">
   {% include "partials/now_strip.html" %}
 </div>
+
+{{ next_up_row(next_up) }}
 
 {% if open_alerts %}
 <section class="mt-6">

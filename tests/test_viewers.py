@@ -4,22 +4,7 @@ import re
 import pytest
 
 from bingestats.services import accounts, auth, settings
-
-ALEX, SAM, KID, GONE = 11, 22, 33, 44
-
-
-@pytest.fixture
-def people(app_conn):
-    c = app_conn
-    c.execute("INSERT INTO servers (id, machine_id, name, is_up) VALUES (1, 'm', 'Plex', 1)")
-    for uid, username, name, active in ((ALEX, "alexp", "Alex", 1), (SAM, "samr", "Sam", 1), (KID, None, "Kiddo", 1),
-                                        (GONE, "gonegirl", "Gone", 0)):
-        c.execute("INSERT INTO users (id, username, friendly_name, is_active, share_salt) VALUES (?, ?, ?, ?, 's')",
-                  (uid, username, name, active))
-    for uid, title, t in ((ALEX, "Alex Film", 1_790_000_000), (SAM, "Sam Secret Film", 1_790_000_100)):
-        c.execute("INSERT INTO plays (server_id, user_id, started_at, stopped_at, play_s, media_type, title, ip_address, "
-                  "player_title) VALUES (1, ?, ?, ?, 3600, 'movie', ?, '81.2.69.160', 'TV')", (uid, t, t + 3600, title))
-    return c
+from tests.conftest import ALEX, GONE, KID, SAM
 
 
 def viewer(app, browser_cls, username="alexp", password="alex-password"):

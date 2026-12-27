@@ -1,0 +1,49 @@
+{# History's search, chips and filters, for the admin's page and a viewer's own (viewer=true: no User).
+   The chips are the usual filters, one tap each. The rest sit behind Filters on a phone, open when one of them is on. #}
+{% from "macros/icons.html" import icon %}
+{% set page_ep = 'me.history_page' if viewer else 'ui.history_page' %}
+{% set week_on = chips[-1].on %}
+{% set more_on = [f.user_id is not none, f.media_type == 'track', f.decision in ('direct_play', 'direct_stream'),
+                  (f.date_from or f.date_to) and not week_on] | select | list | length %}
+<form method="get" action="{{ url_for(page_ep) }}" class="mb-5" role="search" x-data="{ open: {{ 'true' if more_on else 'false' }} }"
+      hx-get="{{ url_for(page_ep) }}" hx-target="body" hx-push-url="true"
+      hx-trigger="change[target.id != 'q'], input changed delay:400ms from:#q">
+  <div class="flex gap-2">
+    <div class="relative min-w-0 flex-1">
+      <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint">{{ icon('search', 'h-4 w-4') }}</span>
+      <input id="q" name="q" type="search" value="{{ f.q or '' }}" class="input pl-9" placeholder="Title, show or album" aria-label="Search history" autocomplete="off">
+    </div>
+    <button type="button" class="btn-ghost shrink-0 md:hidden" @click="open = !open" :aria-expanded="open" aria-controls="history-more">Filters{% if more_on %} · {{ more_on }}{% endif %}</button>
+  </div>
+  <div class="du-chips scroll-fade -mx-1 mt-3" role="group" aria-label="Quick filters">
+    {% for c in chips %}<a href="{{ url_for(page_ep, **c.args) }}" class="du-chip"{% if c.on %} aria-current="true"{% endif %}>{{ c.label }}</a>{% endfor %}
+  </div>
+  <div id="history-more" class="card mt-3 grid-cols-2 gap-3 p-4 md:grid md:grid-cols-5 {{ 'grid' if more_on else 'hidden' }}" :class="{ grid: open, hidden: !open }">
+    {% if not viewer %}
+    <div class="col-span-2 md:col-span-1">
+      <label class="label" for="user">User</label>
+      <select id="user" name="user" class="input">
+        <option value="">Everyone</option>
+        {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if f.user_id == u.id }}>{{ u.name }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div>
+      <label class="label" for="type">Type</label>
+      <select id="type" name="type" class="input">
+        <option value="">All</option>
+        {% for t in media_types %}<option value="{{ t }}" {{ 'selected' if f.media_type == t }}>{{ {'movie': 'Films', 'episode': 'Episodes', 'track': 'Music'}[t] }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="label" for="decision">Stream</label>
+      <select id="decision" name="decision" class="input">
+        <option value="">Any</option>
+        {% for d in decisions %}<option value="{{ d }}" {{ 'selected' if f.decision == d }}>{{ d | decision_label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="min-w-0"><label class="label" for="from">From</label><input id="from" type="date" name="from" value="{{ f.date_from or '' }}" class="input min-w-0 px-2"></div>
+    <div class="min-w-0"><label class="label" for="to">To</label><input id="to" type="date" name="to" value="{{ f.date_to or '' }}" class="input min-w-0 px-2"></div>
+  </div>
+  <noscript><button class="btn-primary mt-3">Filter</button></noscript>
+</form>

@@ -22,7 +22,7 @@ ITEM_COLS = ["rating_key", "type", "guid", "parent_rating_key", "grandparent_rat
              "grandparent_title", "season_index", "episode_index", "year", "duration_s", "added_at",
              "originally_available_at", "thumb", "art", "size_bytes", "video_codec", "video_resolution",
              "video_dynamic_range", "audio_codec", "audio_channels", "container", "bitrate_kbps",
-             "tvdb_id", "tmdb_id", "imdb_id"]
+             "tvdb_id", "tmdb_id", "imdb_id", "file_path"]
 # A read that leaves these out (or a Plex that hasn't matched yet) mustn't wipe ids we already have:
 # pins, Sonarr/Radarr matching and "Open in" links all hang off them.
 EXTERNAL_IDS = {"tvdb_id", "tmdb_id", "imdb_id"}

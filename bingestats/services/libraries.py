@@ -176,6 +176,8 @@ def get_library(conn: sqlite3.Connection, library_id: int) -> dict | None:
     lib["recently_added"] = [dict(r) for r in conn.execute(
         "SELECT * FROM media_items WHERE library_id = ? AND is_present = 1 AND type = ? "
         "ORDER BY added_at DESC LIMIT 12", (library_id, top if top != "artist" else "album"))]
+    for r in lib["recently_added"]:
+        r.pop("file_path", None)             # as in get_item
     if lib["type"] == "show":
         lib["most_played"] = current_items(conn, [dict(r) for r in conn.execute(
             """SELECT grandparent_title AS title, MAX(grandparent_rating_key) AS rating_key, MAX(thumb) AS thumb,
@@ -222,6 +224,8 @@ def get_item(conn: sqlite3.Connection, rating_key: int) -> dict | None:
     still there, else rebuilt from the history snapshot."""
     row = conn.execute("SELECT * FROM media_items WHERE rating_key = ?", (rating_key,)).fetchone()
     item = dict(row) if row else None
+    if item is not None:
+        item.pop("file_path", None)          # only for matching HeadRoom's files: not for pages or the API
     if item is None:
         p = conn.execute(
             "SELECT * FROM plays WHERE rating_key = ? OR grandparent_rating_key = ? OR parent_rating_key = ? "

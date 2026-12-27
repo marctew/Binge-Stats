@@ -5,8 +5,9 @@ import csv
 import io
 import json
 import sqlite3
+import time
 from dataclasses import dataclass, field
-from datetime import datetime, time as dtime
+from datetime import datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
 PAGE_SIZE = 50
@@ -68,6 +69,7 @@ class HistoryRow:
     total_play_s: int
     user_name: str
     reasons: list[str] = field(default_factory=list)
+    day: str | None = None         # its day's heading, on the first row of each day
 
 
 def _where(f: HistoryFilter, tz: str) -> tuple[str, list]:
@@ -99,7 +101,7 @@ def _where(f: HistoryFilter, tz: str) -> tuple[str, list]:
 
 
 def list_history(conn: sqlite3.Connection, f: HistoryFilter, tz: str,
-                 limit: int = PAGE_SIZE) -> tuple[list[HistoryRow], str | None]:
+                 limit: int = PAGE_SIZE, now: float | None = None) -> tuple[list[HistoryRow], str | None]:
     where, params = _where(f, tz)
     if f.before:
         try:
@@ -127,8 +129,40 @@ def list_history(conn: sqlite3.Connection, f: HistoryFilter, tz: str,
     more = len(rows) > limit
     rows = rows[:limit]
     out = [_row(r) for r in rows]
+    _mark_days(out, f, ZoneInfo(tz), now)
     cursor = f"{rows[-1]['started_at']}:{rows[-1]['id']}" if more and rows else None
     return out, cursor
+
+
+def _mark_days(rows: list[HistoryRow], f: HistoryFilter, zone: ZoneInfo, now: float | None) -> None:
+    """Give the first row of each local day that day's heading. The cursor is the last row already on the page, so a
+    day that carries on over Load more isn't headed twice."""
+    today = datetime.fromtimestamp(now or time.time(), zone).date()
+    try:
+        shown = datetime.fromtimestamp(int(f.before.split(":", 1)[0]), zone).date() if f.before else None
+    except (ValueError, OverflowError, OSError):
+        shown = None
+    for r in rows:
+        d = datetime.fromtimestamp(r.play["started_at"], zone).date()
+        if d != shown:
+            r.day = "Today" if d == today else "Yesterday" if d == today - timedelta(days=1) else \
+                d.strftime("%A %-d %B" if d.year == today.year else "%A %-d %B %Y")
+            shown = d
+
+
+def chips(f: HistoryFilter, tz: str, now: float | None = None) -> list[dict]:
+    """The one-tap filters above History: label, whether it's on, and the query it leads to. Each turns its own filter
+    on or off and leaves the rest alone; All clears the lot."""
+    today = datetime.fromtimestamp(now or time.time(), ZoneInfo(tz)).date()
+    week = (today - timedelta(days=6)).isoformat()
+    out = [{"label": "All", "on": not f.active, "args": {}}]
+    for label, field_, key, value in (("Films", "media_type", "type", "movie"), ("TV", "media_type", "type", "episode"),
+                                      ("Transcoded", "decision", "decision", "transcode")):
+        on = getattr(f, field_) == value
+        out.append({"label": label, "on": on, "args": f.query_args(**{key: None if on else value})})
+    on = f.date_from == week and not f.date_to
+    out.append({"label": "Last 7 days", "on": on, "args": f.query_args(**{"from": None if on else week, "to": None})})
+    return out
 
 
 def _row(r: sqlite3.Row) -> HistoryRow:

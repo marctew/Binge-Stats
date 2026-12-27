@@ -9,7 +9,7 @@ import time
 from collections import Counter, defaultdict
 
 from ..transcode import FILE_REASONS, REASON_LABELS
-from . import settings, stats, watched
+from . import headroom, settings, stats, watched
 from .binges import show_guids, show_key
 
 # -- transcodes --------------------------------------------------------------------------
@@ -134,13 +134,16 @@ def reencode_candidates(conn: sqlite3.Connection, rng: stats.Range | None = None
         g = [a["guid"] for a in picked]
         for m in conn.execute(
                 "SELECT guid, rating_key, video_codec, video_resolution, video_dynamic_range, audio_codec, "
-                "audio_channels, container, size_bytes, thumb, grandparent_rating_key FROM media_items "
+                "audio_channels, container, size_bytes, thumb, grandparent_rating_key, file_path FROM media_items "
                 f"WHERE is_present = 1 AND guid IN ({','.join('?' * len(g))})", g):
             files[m["guid"]] = m
     out = []
+    done = headroom.Conversions(conn)
     for a in picked:
         last, m = a["last"], files.get(a["guid"])
         out.append({
+            "headroom_q": headroom.search_for(m["file_path"]) if m else None,
+            "saved": done.saved(m["file_path"]) if m else None,      # bytes, if HeadRoom has converted it since
             "title": _display(last), "media_type": last["media_type"], "guid": a["guid"],
             "rating_key": m["rating_key"] if m else None, "thumb": (m["thumb"] if m else None) or last["thumb"],
             "plays": a["plays"], "file_transcodes": a["file_transcodes"], "people": len(a["people"]),

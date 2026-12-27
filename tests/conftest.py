@@ -16,6 +16,9 @@ def load_fixture(name: str) -> dict:
     return json.loads((FIXTURES / "plex" / name).read_text())
 
 
+ALEX, SAM, KID, GONE = 11, 22, 33, 44       # the people in `people`
+
+
 class Clock:
     def __init__(self, t: float = 1_800_000_000):
         self.t = t
@@ -175,3 +178,17 @@ def logged_in(app, app_conn, browser):
     assert r.status_code == 302
     browser.get("/settings")  # login rotates the session, so pick up the new CSRF token
     return browser
+
+
+@pytest.fixture
+def people(app_conn):
+    c = app_conn
+    c.execute("INSERT INTO servers (id, machine_id, name, is_up) VALUES (1, 'm', 'Plex', 1)")
+    for uid, username, name, active in ((ALEX, "alexp", "Alex", 1), (SAM, "samr", "Sam", 1), (KID, None, "Kiddo", 1),
+                                        (GONE, "gonegirl", "Gone", 0)):
+        c.execute("INSERT INTO users (id, username, friendly_name, is_active, share_salt) VALUES (?, ?, ?, ?, 's')",
+                  (uid, username, name, active))
+    for uid, title, t in ((ALEX, "Alex Film", 1_790_000_000), (SAM, "Sam Secret Film", 1_790_000_100)):
+        c.execute("INSERT INTO plays (server_id, user_id, started_at, stopped_at, play_s, media_type, title, ip_address, "
+                  "player_title) VALUES (1, ?, ?, ?, 3600, 'movie', ?, '81.2.69.160', 'TV')", (uid, t, t + 3600, title))
+    return c

@@ -278,6 +278,9 @@
           <input id="bo_token" name="boxoffice.token" type="password" class="input" autocomplete="off" placeholder="{{ 'Saved – leave blank to keep' if bo.has_token else 'Paste the token' }}">
           {% if bo.url or bo.has_token %}<label class="mt-1.5 flex items-center gap-2 text-xs text-muted"><input type="checkbox" name="clear_boxoffice" class="rounded"> Disconnect Box Office</label>{% endif %}
         </div>
+        <div class="sm:col-start-2"><label class="label" for="bo_link">Link address <span class="normal-case text-faint">(optional)</span></label>
+          <input id="bo_link" name="boxoffice.link_url" class="input" value="{{ bo.link_url }}" placeholder="https://boxoffice.example.com">
+          <p class="mt-1 text-xs text-faint">Used by the "Ask in Box Office" links, e.g. your tunnel hostname. Blank uses the URL above.</p></div>
       </div>
       {% if bo.names %}
       <div class="rounded-xl border border-border bg-surface-2/30 p-4">
@@ -294,6 +297,33 @@
         </div>
       </div>
       {% endif %}
+      <div class="flex flex-wrap gap-2"><button class="btn-primary">Save and test</button></div>
+    </form>
+    </div>
+
+    <div id="headroom" class="mt-6 border-t border-border pt-5">
+    <h3 class="font-semibold">HeadRoom</h3>
+    <p class="mt-1 text-sm text-muted">Optional. Binge Stats reads what HeadRoom has converted, so Collection and Transcodes show what's
+      done and what it saved, and link the rest to HeadRoom. Make a <strong>read</strong> token in HeadRoom: Settings → API tokens.</p>
+    <form method="post" action="{{ url_for('ui.settings_headroom') }}" class="mt-5 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="grid gap-3 rounded-xl border border-border bg-surface-2/30 p-4 sm:grid-cols-[9rem_1fr_1fr] sm:items-start">
+        <div>
+          <div class="font-medium">HeadRoom</div>
+          <div class="mt-1 text-xs {{ 'text-danger' if hr.status.error else ('text-play' if hr.status.ok else 'text-muted') }}">
+            {% if hr.status.error %}{{ hr.status.error }}{% elif hr.status.ok %}Read {{ hr.status.at | relative }}{% if hr.summary %} · {{ hr.summary.files | plural('file') }} converted{% endif %}{% if hr.status.version %} · v{{ hr.status.version }}{% endif %}{% elif hr.url %}Not read yet{% else %}Not set up{% endif %}
+          </div>
+        </div>
+        <div><label class="label" for="hr_url">URL</label>
+          <input id="hr_url" name="headroom.url" class="input" value="{{ hr.url }}" placeholder="http://headroom.local"></div>
+        <div><label class="label" for="hr_token">API token (read)</label>
+          <input id="hr_token" name="headroom.token" type="password" class="input" autocomplete="off" placeholder="{{ 'Saved – leave blank to keep' if hr.has_token else 'Paste the token' }}">
+          {% if hr.url or hr.has_token %}<label class="mt-1.5 flex items-center gap-2 text-xs text-muted"><input type="checkbox" name="clear_headroom" class="rounded"> Disconnect HeadRoom</label>{% endif %}
+        </div>
+        <div class="sm:col-start-2"><label class="label" for="hr_link">Link address <span class="normal-case text-faint">(optional)</span></label>
+          <input id="hr_link" name="headroom.link_url" class="input" value="{{ hr.link_url }}" placeholder="https://headroom.example.com">
+          <p class="mt-1 text-xs text-faint">Used by the "Open in HeadRoom" links. Blank uses the URL above.</p></div>
+      </div>
       <div class="flex flex-wrap gap-2"><button class="btn-primary">Save and test</button></div>
     </form>
     </div>

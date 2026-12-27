@@ -24,6 +24,7 @@ KINDS = {
     "pin_guides": "Read episode lists for pinned shows",
     "tmdb_sync": "Read show status from TMDB",
     "boxoffice_sync": "Read requests from Box Office",
+    "headroom_sync": "Read conversions from HeadRoom",
     "clear_space": "Delete shows through Box Office",
 }
 

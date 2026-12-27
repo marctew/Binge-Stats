@@ -1,16 +1,13 @@
 """Login, setup gate and CSRF for the UI."""
 from __future__ import annotations
 
-import hmac
-import secrets
 import time
 
 from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
                    session, url_for)
 
-from urllib.parse import urlsplit
-
-from .. import du_api, du_auth
+from .. import du_api, du_auth, du_web
+from ..du_web import csrf_ok, csrf_token
 from ..services import accounts
 from ..services import auth as auth_svc
 from ..services import lockout, sso
@@ -25,20 +22,6 @@ VIEWER_ENDPOINTS = {"auth.logout", "img.plex_image", "img.arr_poster"}  # arr: p
 VIEWER_PREFIXES = ("me.",)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 FAIL_DELAY_S = 1.0  # a wrong password waits this long before answering (APP-STANDARD 4)
-
-
-def csrf_token() -> str:
-    tok = session.get("csrf")
-    if not tok:
-        tok = secrets.token_urlsafe(32)
-        session["csrf"] = tok
-    return tok
-
-
-def csrf_ok() -> bool:
-    sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token") or ""
-    want = session.get("csrf") or ""
-    return bool(sent) and bool(want) and hmac.compare_digest(sent.encode(), want.encode())  # bytes: str needs ASCII
 
 
 def _check_csrf() -> None:
@@ -113,16 +96,7 @@ def _viewer_gate(conn, ep: str):
 
 
 def _safe_next(target: str | None) -> str:
-    """A path on this site, else the home page. Control characters and backslashes are refused outright:
-    browsers strip tabs and newlines, so "/<tab>/evil.example" would become "//evil.example" (APP-STANDARD 14)."""
-    if target and not any(ord(c) < 32 or ord(c) == 127 or c == "\\" for c in target):
-        try:
-            parts = urlsplit(target)
-        except ValueError:
-            parts = None
-        if parts and not parts.scheme and not parts.netloc and target.startswith("/") and not target.startswith("//"):
-            return target
-    return url_for("ui.index")
+    return du_web.safe_next(target, url_for("ui.index"))
 
 
 # -- Pocket ID (APP-STANDARD 14): the admin only, as a single-password app -------------------------
@@ -155,7 +129,7 @@ def login():
     if request.method == "POST":
         username, password = request.form.get("username", ""), request.form.get("password", "")
         keys = lockout.keys(du_api.client_address(), username)
-        wait = lockout.wait_s(conn, keys)
+        wait = lockout.begin(conn, keys)          # counted now, and forgotten again if the password is right
         if wait:
             flash(lockout.describe(wait), "error")
             return render_template("pages/login.html", next=request.args.get("next")), 429
@@ -173,7 +147,6 @@ def login():
             csrf_token()
             nxt = request.args.get("next") or ""
             return redirect(nxt if nxt.startswith("/me") else url_for("me.home"))
-        lockout.failed(conn, keys)
         time.sleep(FAIL_DELAY_S)
         flash("Wrong username or password", "error")
     return render_template("pages/login.html", next=request.args.get("next"))
@@ -191,6 +164,8 @@ def setup_admin():
     conn = current_app.get_db()
     if auth_svc.admin_exists(conn):
         return redirect(url_for("ui.setup_plex"))
+    if du_web.from_outside(du_api.tunnel_peer()):   # whoever gets here first owns the app (APP-STANDARD 9)
+        abort(403, "Setting up only works from the home network.")
     error = None
     if request.method == "POST":
         _check_csrf()

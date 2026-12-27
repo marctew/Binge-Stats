@@ -1,15 +1,18 @@
 """UI routes. Thin: every operation goes through services/."""
 from __future__ import annotations
 
+import re
+
 from flask import (Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request,
                    send_file, url_for)
 
+from .. import du_web
 from ..arr.client import ArrError
 from ..plex.client import PlexError
 from ..services import tmdb
 from ..services import sso
 from ..services import (accounts, activity, alerts, api_audit, api_tokens, arr, backups, binges, completion, geo, history, homeassistant, jobs,
-                        events, libraries, plex_setup, settings, stats, webhooks, wrapped)
+                        events, headroom, libraries, pin_lists, pins, plex_setup, settings, stats, webhooks, wrapped)
 
 bp = Blueprint("ui", __name__)
 
@@ -78,6 +81,16 @@ def _map_tiles() -> dict:
     return {"url": url, "attribution": settings.get(conn, "map.tile_attribution") or OSM_ATTRIBUTION, "osm": False}
 
 
+def map_tile_source(conn) -> str:
+    """The map tiles' address as a Content-Security-Policy source: "https://*.tiles.example.com" for
+    "https://{s}.tiles.example.com/{z}/...". "" if it isn't an address, so nothing else can get into the policy."""
+    m = re.match(r"(https?)://([^/?#]+)", settings.get(conn, "map.tile_url") or OSM_TILES)
+    if not m:
+        return ""
+    host = re.sub(r"^[^.]*\{s\}[^.]*", "*", m.group(2))
+    return f"{m.group(1)}://{host}" if re.fullmatch(r"(\*\.)?[A-Za-z0-9.-]+(:\d+)?", host) else ""
+
+
 @bp.route("/")
 def index():
     conn = _db()
@@ -99,6 +112,7 @@ def index():
         recent=stats.recently_added(conn, 8),
         open_alerts=alerts.list_alerts(conn, limit=5), open_alert_count=alerts.unacked_count(conn),
         no_history=conn.execute("SELECT 1 FROM plays LIMIT 1").fetchone() is None,
+        next_up=pin_lists.next_up(conn, pins.owner_id(conn)),
         airing=arr.upcoming(conn) if arr.ready(conn, "sonarr") else None)
 
 
@@ -156,10 +170,10 @@ def history_page():
     f = history.HistoryFilter.from_args(request.args)
     tz = settings.get(conn, "ui.timezone")
     rows, cursor = history.list_history(conn, f, tz)
-    ctx = {"rows": rows, "cursor": cursor, "f": f}
+    ctx = {"rows": rows, "cursor": cursor, "f": f, "days": True}
     if request.headers.get("HX-Request") and request.args.get("before"):
         return render_template("partials/history_rows.html", **ctx)
-    return render_template("pages/history.html", users=history.users_for_filter(conn),
+    return render_template("pages/history.html", users=history.users_for_filter(conn), chips=history.chips(f, tz),
                            media_types=history.MEDIA_TYPES, decisions=history.DECISIONS, **ctx)
 
 
@@ -409,7 +423,7 @@ def _render_settings(conn, *, new_token=None, new_token_name=None, new_webhook_s
                            backup_last=settings.get(conn, "backup.last_run_at"), arr_apps=arr.view(conn),
                            tmdb=tmdb.view(conn), plex_users=_plex_users_view(conn),
                            sab_categories=settings.get(conn, "sabnzbd.categories"),
-                           sab_allow_moves=settings.get(conn, "sabnzbd.allow_moves"), bo=_boxoffice_view(conn),
+                           sab_allow_moves=settings.get(conn, "sabnzbd.allow_moves"), bo=_boxoffice_view(conn), hr=_headroom_view(conn),
                            sso_linked=bool(sso.subs(conn)))
 
 
@@ -417,7 +431,7 @@ def _boxoffice_view(conn):
     from ..worker.boxoffice import map_people
     names = [r[0] for r in conn.execute("SELECT DISTINCT who FROM boxoffice_requests WHERE via = 'person' "
                                         "AND who IS NOT NULL ORDER BY who COLLATE NOCASE")]
-    return {"url": settings.get(conn, "boxoffice.url"), "has_token": bool(settings.get(conn, "boxoffice.token")),
+    return {"url": settings.get(conn, "boxoffice.url"), "link_url": settings.get(conn, "boxoffice.link_url"), "has_token": bool(settings.get(conn, "boxoffice.token")),
             "status": settings.get(conn, "boxoffice.status") or {}, "names": names, "mapped": map_people(conn, names),
             "users": conn.execute("SELECT id, COALESCE(friendly_name, username) AS name FROM users "
                                   "ORDER BY name COLLATE NOCASE").fetchall()}
@@ -432,14 +446,16 @@ def settings_boxoffice():
     if f.get("clear_boxoffice") == "on":
         settings.set(conn, "boxoffice.url", "")
         settings.set(conn, "boxoffice.token", "")
+        settings.set(conn, "boxoffice.link_url", "")
         settings.set(conn, "boxoffice.status", {})
         flash("Box Office disconnected", "ok")
         return redirect(url_for("ui.settings_page") + "#boxoffice")
-    url = (f.get("boxoffice.url") or "").strip().rstrip("/")
-    if url and not url.startswith(("http://", "https://")):
-        flash("Box Office: the URL should start with http:// or https://", "error")
+    url, link = _addresses(f, "boxoffice")
+    if url is None:
+        flash("Box Office: the addresses should start with http:// or https://", "error")
         return redirect(url_for("ui.settings_page") + "#boxoffice")
     settings.set(conn, "boxoffice.url", url)
+    settings.set(conn, "boxoffice.link_url", link)
     token = (f.get("boxoffice.token") or "").strip()
     if token:
         settings.set(conn, "boxoffice.token", token)
@@ -454,6 +470,46 @@ def settings_boxoffice():
         return redirect(url_for("ui.job_page", job_id=jobs.ensure(conn, "boxoffice_sync")))
     flash("Saved", "ok")
     return redirect(url_for("ui.settings_page") + "#boxoffice")
+
+
+def _addresses(form, app: str) -> tuple[str | None, str | None]:
+    """An app's URL and its link address as typed, or (None, None) if either isn't an address."""
+    out = [(form.get(f"{app}.{k}") or "").strip().rstrip("/") for k in ("url", "link_url")]
+    if any(a and not a.startswith(("http://", "https://")) for a in out):
+        return None, None
+    return out[0], out[1]
+
+
+def _headroom_view(conn):
+    return {"url": settings.get(conn, "headroom.url"), "link_url": settings.get(conn, "headroom.link_url"),
+            "has_token": bool(settings.get(conn, "headroom.token")), "status": settings.get(conn, "headroom.status") or {},
+            "summary": headroom.summary(conn)}
+
+
+@bp.route("/settings/headroom", methods=["POST"])
+def settings_headroom():
+    """HeadRoom's address and read token. Saving queues a read, which is the test."""
+    conn = _db()
+    f = request.form
+    back = redirect(url_for("ui.settings_page") + "#headroom")
+    if f.get("clear_headroom") == "on":
+        for k, v in (("url", ""), ("token", ""), ("link_url", ""), ("status", {})):
+            settings.set(conn, f"headroom.{k}", v)
+        flash("HeadRoom disconnected", "ok")
+        return back
+    url, link = _addresses(f, "headroom")
+    if url is None:
+        flash("HeadRoom: the addresses should start with http:// or https://", "error")
+        return back
+    settings.set(conn, "headroom.url", url)
+    settings.set(conn, "headroom.link_url", link)
+    token = (f.get("headroom.token") or "").strip()
+    if token:
+        settings.set(conn, "headroom.token", token)
+    if headroom.configured(conn):
+        return redirect(url_for("ui.job_page", job_id=jobs.ensure(conn, "headroom_sync")))
+    flash("Saved", "ok")
+    return back
 
 
 def _plex_users_view(conn):
@@ -510,7 +566,7 @@ def set_theme():
     if theme in ("dark", "light", "system"):
         settings.set(_db(), "ui.theme", theme)
     nxt = request.form.get("next") or "/"
-    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("ui.index"))
+    return redirect(du_web.safe_next(nxt, url_for("ui.index")))
 
 
 @bp.route("/settings/backups", methods=["POST"])
@@ -767,7 +823,7 @@ def alerts_ack():
     aid = request.form.get("id")
     alerts.acknowledge(_db(), int(aid) if aid and aid.isdigit() else None)
     back = request.form.get("next") or url_for("ui.alerts_page")
-    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("ui.alerts_page"))
+    return redirect(du_web.safe_next(back, url_for("ui.alerts_page")))
 
 
 # -- libraries ---------------------------------------------------------------------
@@ -796,6 +852,5 @@ def item_page(rating_key: int):
     item = libraries.get_item(_db(), rating_key)
     if item is None:
         return render_template("pages/not_found.html", what="item"), 404
-    from ..services import pins
     return render_template("pages/item.html", item=item, links=arr.item_links(_db(), item),
                            pin=pins.for_item(_db(), item, pins.owner_id(_db())))

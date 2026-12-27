@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
+from .. import du_web
 from ..services import arr, pin_lists, pins
 from ..services import shows as shows_svc
 
@@ -55,7 +56,7 @@ def do_toggle(user_id: int | None, tvdb_id: int, *, viewer: bool):
     home = url_for("me.calendar_page" if viewer else "pins.calendar_page")
     if viewer and not nxt.startswith("/me"):
         nxt = home
-    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else home)
+    return redirect(du_web.safe_next(nxt, home))
 
 
 @bp.route("/calendar")

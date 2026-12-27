@@ -115,6 +115,20 @@ def ready(conn: sqlite3.Connection, user_id: int, now: float | None = None) -> l
     return out
 
 
+def next_up(conn: sqlite3.Connection, user_id: int | None, limit: int = 12, now: float | None = None) -> dict | None:
+    """Home's Next up row: the first few of Ready, each with its next episode's page in Plex. What's new this week
+    first, then what you played last. None when there's nobody to pin for or Sonarr isn't connected."""
+    from . import arr
+    if user_id is None or not arr.configured(conn)["sonarr"]:
+        return None
+    rows = ready(conn, user_id, now)
+    rows.sort(key=lambda r: (not r["new"], -(r["newest_at"] if r["new"] else r["last"] or 0)))
+    shown = rows[:limit]
+    for r in shown:
+        r["plex_url"] = arr.plex_url(conn, r["next_rating_key"])
+    return {"rows": shown, "total": len(rows), "pins": len(pins.pinned(conn, user_id))}
+
+
 # -- Retire ---------------------------------------------------------------------------------
 
 def retire(conn: sqlite3.Connection, user_id: int, now: float | None = None) -> list[dict]:

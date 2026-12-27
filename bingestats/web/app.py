@@ -27,18 +27,11 @@ def _git_sha() -> str:
 
 def _install_api(app: Flask) -> None:
     """The outside API standard's gate (du_api, from Design Uniformity): tokens, limits, ETags and the meta registry."""
-    import hmac
-
-    from flask import request, session
-
     from ..services import api_tokens, settings
     from .. import du_api
+    from ..du_web import csrf_ok
     from .auth import admin_session_valid
     from .routes_api import _err
-
-    def csrf_ok() -> bool:
-        sent = request.headers.get("X-CSRF-Token", "")
-        return bool(sent) and hmac.compare_digest(sent, session.get("csrf", ""))
 
     core = du_api.init_api(
         app, name="binge-stats", title="Binge Stats", version=__version__, sha=lambda: app.config["BS_SHA"],
@@ -75,6 +68,22 @@ def _cache_headers(resp):
     return resp
 
 
+def _install_security_headers(app: Flask) -> None:
+    """du_web's headers. Inline scripts are how these pages are written (onchange=, onerror=, the theme script), and
+    Alpine and htmx both build functions from attributes, so scripts need 'unsafe-inline' and 'unsafe-eval'. Display
+    pages send their own policy (routes_display), because other screens put them in a frame."""
+    from .. import du_web
+
+    def tiles() -> str:
+        """Where the location map's tiles come from: whatever Settings says."""
+        if request.endpoint == "static":
+            return ""
+        from .routes_ui import map_tile_source
+        return map_tile_source(app.get_db())
+
+    du_web.security_headers(app, "BINGE", {"script-src": "'unsafe-inline' 'unsafe-eval'", "img-src": tiles})
+
+
 def build_app(data_dir: str | None = None, *, testing: bool = False) -> Flask:
     cfg = config_mod.load(data_dir)
     logging.basicConfig(level=cfg.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -94,6 +103,7 @@ def build_app(data_dir: str | None = None, *, testing: bool = False) -> Flask:
     )
 
     app.after_request(_cache_headers)
+    _install_security_headers(app)
 
     if cfg.trusted_proxies:
         from werkzeug.middleware.proxy_fix import ProxyFix

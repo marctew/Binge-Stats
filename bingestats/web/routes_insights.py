@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from flask import Blueprint, Response, current_app, flash, make_response, redirect, render_template, request, url_for
 
-from ..services import arr, binges, clear_space, collection, insights, playback, stats
+from .. import du_web
+from ..services import arr, binges, clear_space, collection, headroom, insights, playback, stats
 
 bp = Blueprint("insights", __name__, url_prefix="/insights")
 
@@ -44,7 +45,8 @@ def transcodes_page():
                                                             "src_audio_codec", "src_resolution")}
     return render_template("pages/insights_transcodes.html", rng=rng, preset=preset,
                            summary=insights.transcode_summary(conn, rng), by=by, labels=insights.BY_FIELDS,
-                           candidates=insights.reencode_candidates(conn, None, limit=40))
+                           candidates=insights.reencode_candidates(conn, None, limit=40),
+                           headroom_url=lambda q: headroom.files_url(conn, q))
 
 
 def _health_args():
@@ -138,8 +140,7 @@ def protect_toggle(rating_key: int):
         resp.headers["HX-Trigger"] = "find-space-refresh"         # the panel above re-renders its list
         return resp
     nxt = request.form.get("next") or ""
-    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//")
-                    else url_for("insights.library_health_page", tab="stale"))
+    return redirect(du_web.safe_next(nxt, url_for("insights.library_health_page", tab="stale")))
 
 
 @bp.route("/library-health/find-space", methods=["POST"])
@@ -246,6 +247,20 @@ def _collection_rows(conn, lst: str, library_id, kind, sonarr: bool) -> list[dic
     return getattr(collection, lst)(conn, library_id, kind, limit=None)
 
 
+def _add_links(conn, lst: str, rows: list[dict]) -> None:
+    """Where to act on each row: Box Office to ask for what's missing, HeadRoom to convert what's big."""
+    for r in rows:
+        if lst == "gaps":
+            r["ask_url"] = arr.boxoffice_url(conn, "tv", r.get("tmdb_id"), r.get("rating_key"))
+        elif lst == "missing_films":
+            r["ask_url"] = arr.boxoffice_url(conn, "film", r["tmdb_id"])
+        elif lst == "collections":
+            for film in r["missing"]:
+                film["ask_url"] = arr.boxoffice_url(conn, "film", film["tmdb_id"])
+        elif lst == "reencode":
+            r["headroom_url"] = headroom.files_url(conn, r["headroom_q"])
+
+
 @bp.route("/collection")
 def collection_page():
     conn = _db()
@@ -257,11 +272,12 @@ def collection_page():
     libs = conn.execute("SELECT id, name, type FROM libraries WHERE is_active = 1 AND type IN ('movie', 'show') "
                         "ORDER BY name").fetchall()
     rows = _collection_rows(conn, lst, library_id, kind, ready["sonarr"])
+    _add_links(conn, lst, rows[:100])
     gap_rows = _collection_rows(conn, "gaps", library_id, kind, ready["sonarr"]) if lst != "gaps" else rows
     return render_template("pages/insights_collection.html", m=collection.makeup(conn, library_id, kind), lst=lst,
                            rows=rows[:100], total_rows=len(rows), libs=libs, library_id=library_id, kind=kind,
                            gap_count=len(gap_rows), available=available, ready=ready,
-                           sonarr_gaps=ready["sonarr"] and library_id is None,
+                           headroom=headroom.summary(conn), sonarr_gaps=ready["sonarr"] and library_id is None,
                            series=arr.series_summary(conn) if ready["sonarr"] else None,
                            films=arr.radarr_summary(conn) if ready["radarr"] else None)
 

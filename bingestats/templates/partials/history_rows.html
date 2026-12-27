@@ -2,6 +2,7 @@
 {#- Also used by a viewer's own history (viewer=true): no links into admin pages. -#}
 {%- set parts_ep = parts_ep or 'ui.history_parts' -%}{%- set more_ep = more_ep or 'ui.history_page' -%}
 {% for r in rows %}{% set p = r.play %}
+{% if days and r.day %}<tbody class="border-t border-border first:border-t-0"><tr><th colspan="6" scope="rowgroup" class="bg-surface-2/40 px-4 py-2 text-left text-xs font-semibold text-muted">{{ r.day }}</th></tr></tbody>{% endif %}
 <tbody class="border-t border-border first:border-t-0" x-data="{ open: false }">
 <tr class="transition hover:bg-surface-2/40">
   <td class="td">
@@ -11,7 +12,7 @@
         {% if viewer %}<div class="truncate font-medium">{{ p | media_title }}</div>
         {% else %}<a href="{{ url_for('ui.item_page', rating_key=(p.grandparent_rating_key if p.media_type == 'episode' and p.grandparent_rating_key else p.rating_key) or 0) }}" class="block truncate font-medium hover:text-accent">{{ p | media_title }}</a>{% endif %}
         <div class="truncate text-xs text-muted">{{ p | media_subtitle }}</div>
-        <div class="mt-0.5 truncate text-xs text-faint {{ 'sm:hidden' if compact else 'md:hidden' }}">{% if not compact %}{{ r.user_name }} · {% endif %}{{ p.started_at | relative }}{% if compact %} · {{ p.player_title or '' }}{% endif %}</div>
+        <div class="mt-0.5 truncate text-xs text-faint {{ 'sm:hidden' if compact else 'md:hidden' }}">{% if not compact %}{{ r.user_name }} · {% endif %}{{ (p.started_at | localtime('%H:%M')) if days else (p.started_at | relative) }}{% if compact %} · {{ p.player_title or '' }}{% endif %}</div>
       </div>
       {% if r.parts > 1 %}
       <button type="button" class="badge-muted ml-auto shrink-0 hover:text-text"
@@ -28,8 +29,10 @@
     <div class="truncate text-xs text-muted">{{ p.product or p.platform or '' }}{% if p.is_local == 0 %} · remote{% endif %}</div>
   </td>
   <td class="td hidden whitespace-nowrap sm:table-cell">
-    <div title="{{ p.started_at | localtime }}">{{ p.started_at | relative }}</div>
-    <div class="text-xs text-muted">{{ p.started_at | localtime('%a %d %b, %H:%M') }}</div>
+    {% if days %}<div class="tabular-nums" title="{{ p.started_at | localtime }}">{{ p.started_at | localtime('%H:%M') }}</div>
+    <div class="text-xs text-muted">{{ p.started_at | relative }}</div>
+    {% else %}<div title="{{ p.started_at | localtime }}">{{ p.started_at | relative }}</div>
+    <div class="text-xs text-muted">{{ p.started_at | localtime('%a %d %b, %H:%M') }}</div>{% endif %}
   </td>
   <td class="td w-32 text-right">
     <div class="tabular-nums">{{ r.total_play_s | duration(True) }}</div>

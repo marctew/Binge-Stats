@@ -28,6 +28,10 @@
   {{ stat_tile('Below 1080p', '{:,}'.format(m.low_res_items), 'files to upgrade one day', 'tv', 'stream') }}
 </div>
 
+{% if headroom %}
+<p class="mt-3 text-sm text-muted">{% if headroom.files %}HeadRoom has converted {{ '{:,}'.format(headroom.files) }} {{ 'file' if headroom.files == 1 else 'files' }} so far, saving <span class="text-play">{{ headroom.saved | filesize }}</span>.{% else %}HeadRoom hasn't converted anything yet.{% endif %}</p>
+{% endif %}
+
 <div class="mt-4 grid gap-4 md:grid-cols-3">
   {% set codec_rows = [] %}{% for c in m.codecs[:8] %}{% set _ = codec_rows.append({'name': 'Unknown' if c.key == 'unknown' else (c.key | codec), 'value': c.bytes, 'label': c.bytes | filesize, 'sub': '{:,}'.format(c.files)}) %}{% endfor %}
   {{ bar_list('Video codec', codec_rows, 'by size', 'No films or episodes yet') }}
@@ -62,6 +66,7 @@
 </div>
 {% endif %}
 
+{% macro away(href, label) %}<a href="{{ href }}" target="_blank" rel="noopener" class="inline-block whitespace-nowrap py-1.5 text-accent hover:underline">{{ label }}</a>{% endmacro %}
 {% set labels = {'reencode': 'Re-encode for space', 'upgrades': 'Under 1080p', 'cutoff': 'Below your cutoff',
                  'gaps': 'Gaps in shows' ~ (' · ' ~ '{:,}'.format(gap_count) if gap_count else ''), 'collections': 'Film collections',
                  'missing_films': 'Missing films'} %}
@@ -95,6 +100,7 @@
           {% if r.missing_seasons is defined and r.missing_seasons %}<div><span class="text-transcode">Missing {{ 'season' if r.missing_seasons | length == 1 else 'seasons' }} {{ r.missing_seasons | join(', ') }}</span></div>{% endif %}
           {% for h in r.holes[:6] %}<div><span class="text-text">S{{ '%02d' % h.season }}</span> · {{ h.have }} of {{ h.of }} · {% if h.whole %}<span class="text-transcode">whole season missing</span>{% else %}missing {{ h.text }}{% endif %}</div>{% endfor %}
           {% if r.holes | length > 6 %}<div class="text-faint">and {{ r.holes | length - 6 }} more seasons</div>{% endif %}
+          {% if r.ask_url %}<div>{{ away(r.ask_url, 'Ask in Box Office') }}</div>{% endif %}
         </div>
       </div>
       <span class="shrink-0 text-right text-sm tabular-nums text-muted"><span class="text-text">{{ r.complete_pct }}%</span> there<br><span class="text-xs">{{ r.missing_episodes | plural('episode') }} missing</span></span>
@@ -123,7 +129,7 @@
         <div class="flex items-baseline justify-between gap-3"><span class="truncate font-medium">{{ r.title }}</span>
           <span class="shrink-0 text-sm tabular-nums {{ 'text-play' if r.have == r.total else 'text-muted' }}">{{ r.have }} of {{ r.total }}</span></div>
         {{ progress(r.pct, 'mt-1.5') }}
-        {% if r.missing %}<div class="mt-1.5 text-xs text-muted">Missing: {% for f in r.missing[:6] %}{{ f.title }}{% if f.year %} ({{ f.year }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}{% if r.missing | length > 6 %} and {{ r.missing | length - 6 }} more{% endif %}</div>{% endif %}
+        {% if r.missing %}<div class="mt-1.5 text-xs text-muted">Missing{% if r.missing[0].ask_url %} (press one to ask for it in Box Office){% endif %}: {% for f in r.missing[:6] %}{% if f.ask_url %}<a href="{{ f.ask_url }}" target="_blank" rel="noopener" class="text-accent hover:underline">{{ f.title }}</a>{% else %}{{ f.title }}{% endif %}{% if f.year %} ({{ f.year }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}{% if r.missing | length > 6 %} and {{ r.missing | length - 6 }} more{% endif %}</div>{% endif %}
       </div>
     </li>
     {% endfor %}
@@ -133,7 +139,10 @@
     {% for r in rows %}
     <li class="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
       <span class="min-w-0 truncate"><span class="font-medium">{{ r.title }}</span> <span class="text-muted">{{ r.year or '' }}</span></span>
-      {% if r.imdb_id %}<a href="https://www.imdb.com/title/{{ r.imdb_id }}/" target="_blank" rel="noopener" class="shrink-0 text-xs text-muted hover:text-text">IMDb ↗</a>{% endif %}
+      <span class="flex shrink-0 gap-4 text-xs">
+        {% if r.ask_url %}{{ away(r.ask_url, 'Box Office') }}{% endif %}
+        {% if r.imdb_id %}<a href="https://www.imdb.com/title/{{ r.imdb_id }}/" target="_blank" rel="noopener" class="whitespace-nowrap text-muted hover:text-text">IMDb ↗</a>{% endif %}
+      </span>
     </li>
     {% endfor %}
   </ul>
@@ -141,7 +150,7 @@
   <div class="overflow-x-auto"><table class="w-full">
     <thead class="border-b border-border bg-surface-2/40"><tr>
       <th class="th">Title</th><th class="th hidden sm:table-cell">Quality</th>
-      <th class="th text-right">Size</th>
+      <th class="th hidden text-right sm:table-cell">Size</th>
       <th class="th text-right">{{ 'Could free' if lst == 'reencode' else 'Plays' }}</th>
     </tr></thead>
     <tbody class="divide-y divide-border">
@@ -153,12 +162,19 @@
             <span class="min-w-0">
               <span class="block truncate font-medium">{{ r.title }}{% if r.type == 'season' %} · Season {{ r.season }}{% endif %}</span>
               <span class="block truncate text-xs text-muted">{{ r.year or '' }}{% if r.year %} · {% endif %}{{ r.library_name or '' }}{% if r.files > 1 %} · {{ r.files | plural('file') }}{% endif %}</span>
+              <span class="block text-xs text-muted sm:hidden">{{ r.bytes | filesize }}</span>
             </span>
           </a>
+          {% if r.converted or r.headroom_url %}
+          <div class="flex flex-wrap items-center gap-x-3 pl-11 text-xs">
+            {% if r.converted %}<span class="text-play">{% if r.type == 'movie' %}Converted by HeadRoom{% else %}{{ r.converted | plural('file') }} converted by HeadRoom{% endif %}{% if r.saved > 0 %} · {{ r.saved | filesize }} saved{% endif %}</span>{% endif %}
+            {% if r.headroom_url and r.saving %}{{ away(r.headroom_url, 'Open in HeadRoom') }}{% endif %}
+          </div>
+          {% endif %}
         </td>
         <td class="td hidden text-sm sm:table-cell">{% for x in (r.resolution or '').split('/') %}{{ x | resolution }}{{ ', ' if not loop.last }}{% endfor %}{% if r.codec %} <span class="text-muted">· {% for x in r.codec.split(', ') %}{{ x | codec }}{{ ', ' if not loop.last }}{% endfor %}</span>{% endif %}</td>
-        <td class="td text-right tabular-nums">{{ r.bytes | filesize }}</td>
-        <td class="td text-right tabular-nums">{% if lst == 'reencode' %}<span class="text-play">≈ {{ r.saving | filesize }}</span>{% else %}{{ r.plays }}{% endif %}</td>
+        <td class="td hidden whitespace-nowrap text-right tabular-nums sm:table-cell">{{ r.bytes | filesize }}</td>
+        <td class="td whitespace-nowrap text-right tabular-nums">{% if lst == 'reencode' %}{% if r.saving %}<span class="text-play">≈ {{ r.saving | filesize }}</span>{% else %}<span class="text-muted">Done</span>{% endif %}{% else %}{{ r.plays }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

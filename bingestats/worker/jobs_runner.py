@@ -96,6 +96,9 @@ def run_job(conn, cfg, job: dict) -> dict:
     if kind == "boxoffice_sync":
         from . import boxoffice
         return boxoffice.run_sync(conn, progress)
+    if kind == "headroom_sync":
+        from . import headroom
+        return headroom.run_sync(conn, progress)
     if kind == "clear_space":
         from . import boxoffice
         return boxoffice.run_clear_space(conn, job, progress)
@@ -161,6 +164,10 @@ def schedule_due(conn, now: float | None = None) -> list[int]:
                                  "LIMIT 1").fetchone()
         if since >= 86400 or (following and since >= 900):
             queued.append(jobs.ensure(conn, "boxoffice_sync"))
+    # HeadRoom: what it has converted, every 6 hours.
+    from ..services import headroom as headroom_svc
+    if headroom_svc.configured(conn) and now - (settings.get(conn, "headroom.last_sync_at") or 0) >= 6 * 3600:
+        queued.append(jobs.ensure(conn, "headroom_sync"))
     # TMDB: every 6 hours it reads whatever is due (pinned shows daily, the rest weekly).
     from ..services import tmdb as tmdb_svc
     if tmdb_svc.configured(conn) and now - (settings.get(conn, "tmdb.last_run_at") or 0) >= tmdb_svc.RUN_EVERY_S:
