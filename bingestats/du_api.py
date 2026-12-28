@@ -23,6 +23,10 @@ for /api/v1/inbound/, `add_inbound` and the inbound key and reopen rules, per-ac
 (`add_action(..., limit="10/hour")` and `core.over_limit(name)`), wall-clock times sent in
 (`local_time`, `local_out`), and `webhook_matches` for the event-type and source filters.
 
+Tokens for some actions only (v2.2), optional too: `check_token` may return `actions`, and the gate then
+lets that token use those actions and read meta, and nothing else. `core.token_access(form)` reads the
+tokens card's form.
+
 The standard's routes get the standard's error shape, `{"error": "...", "code": "..."}`. An app
 that already had /api/v1 routes keeps their error shape by passing `legacy_error`; they check
 scope with `identity()`.
@@ -41,7 +45,7 @@ from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Callable
 
-from flask import current_app, g, jsonify, request
+from flask import current_app, g, has_request_context, jsonify, request
 
 API_VERSION = 1
 CODES = ("bad_request", "unauthorised", "forbidden", "not_found", "rate_limited", "busy", "upstream", "error")
@@ -52,6 +56,7 @@ BAD_TOKEN = "That token isn't valid. Make a new one in Settings → API tokens."
 WRITE_IN_URL = "Write tokens go in the Authorization header, never the URL."
 NO_TOKEN = "Send a token: Authorization: Bearer <token>, or ?token=<read token>."
 READ_ONLY = "This token is read-only. Make a write token in Settings → API tokens."
+SOME_ACTIONS = "This token can only be used for: {}. Make another in Settings → API tokens."
 LOCKED_OUT = "Too many bad tokens from this address. Try again later."
 TOO_MANY = "Too many requests with this token. Slow down and try again shortly."
 NOT_PUBLIC = "The API isn't available through the tunnel. Use the LAN address."
@@ -87,6 +92,7 @@ class Identity:
     name: str = ""
     from_url: bool = False
     app: str | None = None    # set for an app token (API standard section 3, draft 4)
+    actions: tuple[str, ...] | None = None   # set for a token that can only use these actions (v2.2)
 
 
 @dataclass
@@ -240,16 +246,33 @@ class ApiCore:
         self.events.extend(t for t in types if t not in self.events)
 
     def meta(self) -> dict:
+        """What /api/v1/meta says. A token for some actions only is told about those, and nothing it can't read."""
+        only = getattr(identity(), "actions", None) if has_request_context() else None
+        whole = only is None
         return {
             "app": self.name, "name": self.title, "version": self.version, "sha": self.sha(), "api": API_VERSION,
             "accent": self.accent, "icon": self.icon, "time_zone": self.time_zone(),
-            "feeds": list(self.feeds),
+            "feeds": list(self.feeds) if whole else [],
             "actions": [{k: v for k, v in a.items() if k != "_when"} for a in self.actions
-                        if a["_when"] is None or a["_when"]()],
-            "displays": list(self.displays),
-            "events": list(self.events),
-            **({"inbound": self.inbound} if self.inbound else {}),
+                        if (a["_when"] is None or a["_when"]()) and (whole or a["name"] in only)],
+            "displays": list(self.displays) if whole else [],
+            "events": list(self.events) if whole else [],
+            **({"inbound": self.inbound} if self.inbound and whole else {}),
         }
+
+    def token_access(self, form) -> tuple[str, str | None]:
+        """What the tokens card's form asks for: (scope, actions). `actions` is None for a whole token, or "a,b" for
+        one that can only use those: keep it with the token and give it back from `check_token`. Raises ValueError
+        with a sentence when no action is ticked, or one this app doesn't have."""
+        scope = form.get("scope")
+        if scope != "actions":
+            return ("write" if scope == "write" else "read"), None
+        picked, known = set(form.getlist("actions")), [a["name"] for a in self.actions]
+        if not picked:
+            raise ValueError("Tick at least one action the token can use.")
+        if picked - set(known):
+            raise ValueError("That isn't one of this app's actions.")
+        return "write", ",".join(n for n in known if n in picked)
 
     # -- answers -----------------------------------------------------------------------------------
 
@@ -312,8 +335,12 @@ class ApiCore:
                 wait = self.limiter.hit(row["id"])
                 if wait:
                     return self._refuse("rate_limited", TOO_MANY, 429, wait)
+            only = _token_actions(row.get("actions"))
             g.api_identity = Identity("token", row["scope"], row["id"], row.get("name", ""), from_url,
-                                      row.get("app") or None)
+                                      row.get("app") or None, only)
+            # Checked here, not in each route, so an app's older routes and any added later are covered as well
+            if only is not None and request.path not in ("/api/v1/meta", *(f"/api/v1/actions/{n}" for n in only)):
+                return self._refuse("forbidden", SOME_ACTIONS.format(", ".join(only) or "nothing"), 403)
         elif self.is_admin_session():
             g.api_identity = Identity("session", "write", None, "Admin session")
         return None
@@ -324,6 +351,14 @@ class ApiCore:
             resp.add_etag(weak=True)
             resp.make_conditional(request)
         return resp
+
+
+def _token_actions(given) -> tuple[str, ...] | None:
+    """check_token's `actions`: None is a whole token. Anything else limits it, and an empty list allows nothing."""
+    if given is None:
+        return None
+    names = given.split(",") if isinstance(given, str) else given
+    return tuple(n for n in (str(x).strip() for x in names) if n)
 
 
 TUNNEL_PEER = "192.168.4.122"   # cloudflared on LXC 702

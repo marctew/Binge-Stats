@@ -36,6 +36,8 @@ How Marc's homelab apps are built, so every app is put together, run and updated
     <area>.py            one module per area of the app, each adding its own routes
     du_flask.py          copied in by the design updater; never edit it here (it also versions static links, 12)
     du_web.py            the same: the client's address, lockout, CSRF, next= and security headers (4)
+    du_notify.py         the same, for an app that sends pushes (15)
+    du_mqtt.py           the same, for an app that shows in Home Assistant (16)
     templates/           base.html plus one .html per page
     static/
       <app>.css          the app's own styles, on top of the design system
@@ -53,6 +55,7 @@ How Marc's homelab apps are built, so every app is put together, run and updated
 - **Modules import downwards** (`config` → `web` → shared logic → pages) and never in a loop. A module that needs something from a "higher" one means that something belongs lower.
 - **One way to make the app per app.** Either one module-level `app` with plain endpoint names (The Back Room), or a `create_app()` factory with a blueprint per module (Vital Signs, whose tests build a fresh app each time). Don't convert one to the other.
 - **A repo with more than one program** names each package after its program (Vital Signs has `server/` and `agent/`), and `wsgi.py` serves the web one.
+- **Scripts:** a script a page loads is never imported by another. Its `?v=` address and the plain one count as two modules, so it runs twice and every press counts twice. What scripts share goes in `static/lib.js`, which only defines things and which no page loads.
 - **Templates are `.html` files**, so Jinja autoescapes them. Never `render_template_string` or a `DictLoader`.
 
 ## 3. Running
@@ -402,3 +405,26 @@ No users table: the linked subjects are a list, anyone listed is signed in as th
 - [ ] Restart the app.
 - [ ] Check: link, sign out (Pocket ID's "sign out?" and back), sign in with Pocket ID, on the PC and in the iPhone's home screen app off Wi-Fi.
 - [ ] A row in `COMPLIANCE.md`.
+
+## 15. Pushes to a phone
+
+Through the self-hosted ntfy, with **`du_notify.py`** (from DU 2.4), copied in by the updater. Its docstring shows how to use it. A new app uses it from the start; an older one moves over when it's next worked on, **deleting its own sender in the same change**.
+
+- **The module sends** and says what happened: `sent.error` is a sentence for Settings, and `sent.temporary` says whether trying again could help. It never raises for a push that didn't go, never follows a redirect, and never puts the token in an error or the log.
+- **The app keeps** what to send, when, how often, the wording, and any history. Each kind of push has its own switch in Settings, and one that would repeat is sent once until it's put right.
+- **Each app has its own topic and its own write-only token**, kept as in section 11.
+- **`press()` buttons need a single-use token in their address:** anyone holding the push can use it, with no login.
+- **Links use the app's public address** if it has one, or the push only opens at home.
+- **Settings has a Test button** that sends a real push and shows `sent.error`.
+
+## 16. Showing in Home Assistant
+
+Over MQTT discovery, with **`du_mqtt.py`** (from DU 2.4) and `paho-mqtt` (1.6 from Ubuntu, or 2.x). The app says what Home Assistant should see and what a command does. The module keeps the connection, sends what has changed, clears entities that go, and marks the app unavailable when it stops.
+
+- **Never change a live entity's `unique_id` or topics:** its history, dashboards and automations come loose. When an older app moves to the module, a test holds its discovery to exactly what it was.
+- **`default_entity_id`, not `object_id`**, which Home Assistant no longer reads. It only matters when an entity is first added.
+- **Commands kept by the broker are ignored**, or they'd run again at every reconnect. An automation that publishes to an app must not set `retain`.
+- **What a command may do** is the app's to decide, and anything that loosens a safety limit stays on the app's own page. claude-ops can be switched off from Home Assistant, not on.
+- **Pass `known`** if entities come and go (a job, a screen, a person), so one deleted while the app was stopped still leaves Home Assistant.
+- **Settings shows `bridge.status`** and has a Test button (`try_broker`). The broker's password is kept as in section 11.
+- **Exception:** Open House is written with asyncio, so it keeps its own client.

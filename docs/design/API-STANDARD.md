@@ -49,6 +49,7 @@ Readers send `Accept: application/json` (except for images, events and display p
 - **Bad tokens:** `401 {"error": "That token isn't valid. Make a new one in Settings → API tokens."}`. Ten bad tokens from one address in a minute lock that address out for 15 minutes with `429` and `Retry-After`, the same rule as Docket's MCP. The address is `CF-Connecting-IP` when the request came from the tunnel's connector (`DU_TUNNEL_PEER`, default 192.168.4.122), else the client IP (`APP-STANDARD.md` 4): an app with no trusted proxies sees every tunnel request coming from cloudflared, so keyed by that, one stranger's bad tokens would lock out every tunnel reader. Cloudflare overwrites the header, so it can't be faked from outside; from any other peer it's ignored, so a LAN client can't send a new one each try to dodge the lockout (it could up to v1.31). A good token with the wrong scope gets `403`.
 - **Secrets an app holds for others** (Plex tokens, indexer keys, a mail password) never appear in any `/api/v1/` answer, image URL or display page.
 - **App tokens.** A write token can also **belong to an app** ("Muddy Paws"), set when it's made. Only an app token can use `/api/v1/inbound/`, and the items it creates belong to that app: no other token can read or change them, and another app using the same key gets a separate item. Any other token gets `403` there, code `forbidden`: "Only an app's own token can keep items here. Make one in Settings → API tokens and say which app it's for." An app token is still a write token everywhere else. Its hint, last use and app name show on the tokens card like any other.
+- **Tokens for some actions only (v2.2).** A write token can be limited to chosen actions, set when it's made: "Junk Drawer can use `add_task`". That's the one to give another app that only adds things here. It can call `POST /api/v1/actions/<name>` for those actions and read `meta`, which then lists only them. Everything else is `403`, code `forbidden`: feeds, images, events, display pages, inbound items and an app's older `/api/v1/` routes. "This token can only be used for: add_task." A reader that needs to look things up as well takes a second, read token.
 
 ## 4. Exposure
 
@@ -226,7 +227,7 @@ For Home Assistant and n8n, which handle incoming webhooks better than streams:
 
 ### Push to Marc's phone
 
-Unchanged: apps that need to tell Marc something use the self-hosted ntfy server, each with its own write-only token. Events and webhooks are for machines and screens; ntfy is for Marc.
+Unchanged: apps that need to tell Marc something use the self-hosted ntfy server, each with its own write-only token. Events and webhooks are for machines and screens; ntfy is for Marc. The code is `du_notify.py` (`APP-STANDARD.md` 15), and `du_mqtt.py` shows an app in Home Assistant (16).
 
 ## 9. Display pages
 
@@ -279,6 +280,12 @@ Pillow is the one new dependency (images only).
 - `add_action(..., limit="10/hour")` shows the limit in `meta`. The action's route calls `core.over_limit(name)`, which returns the `429` (with `Retry-After` and the time it can go) or `None`.
 - `local_time(s, field_name)` reads a wall-clock time sent in, giving `("2026-12-24", "09:00" | None)` or a `ValueError` with the sentence. `local_out(day, at, tz)` gives `{"due", "due_at"}` for an answer.
 - `webhook_matches(event_types, source_app, event)` applies a webhook's event-type and "Only items from" filters.
+
+**Added in v2.2: tokens for some actions only.** Optional, like the rest: an app that passes nothing new is unchanged.
+- `check_token(token)` may also return `actions`: `None` (or missing) is a whole token, `"add_task,notify"` or a list limits it, and an empty one allows nothing. The gate enforces it before any route runs, so older routes are covered without being touched.
+- `core.token_access(form)` reads the tokens card's form and returns `(scope, actions)`, or raises `ValueError` with the sentence to show.
+- To take it: add a nullable `actions` column to the app's tokens table, save what `token_access` returned, give it back from `check_token` and in the card's `api_tokens`, and pass `api_tokens_actions = core.actions` to the card. **Never default the column to `''`:** that means "nothing", not "everything".
+- An app that also accepts its API tokens somewhere outside `/api/v1/` and `/display/` must refuse a token with `actions` there itself.
 
 **Templates:**
 - `templates/display/base.html`: the display page shell (section 9).

@@ -45,6 +45,8 @@ The accent colour says which category an app belongs to (section 3.3). The app i
 | `tools/du_sync.py` | The updater: runs on each app's host and keeps its copy of these files on the current release (section 18) | Installing an app's updates |
 | `tools/du_flask.py` + `templates/partials/design_card.html` + `js/design-card.js` | The Settings card for the updater (7.14) | Every Flask app |
 | `tools/du_web.py` | Sign-in safety: the client's address, lockout, CSRF, safe `next=`, security headers (`APP-STANDARD.md` 4) | Every Flask app with a login |
+| `tools/du_notify.py` | Pushes to a phone through ntfy (`APP-STANDARD.md` 15) | Apps that send them |
+| `tools/du_mqtt.py` | Showing an app in Home Assistant over MQTT (`APP-STANDARD.md` 16) | Apps with entities there |
 | `tools/du_auth.py` + `templates/partials/sso_button.html` + `sso_card.html` | Sign in with Pocket ID: the login button and the Settings card (`APP-STANDARD.md` 14) | Apps that take single sign-on |
 | `tools/release.py` + `tools/try_first.json` | Signs a release, sends it to the apps that go first, then to the rest (18.1) | Publishing a change, on Marc's PC |
 | `tools/du_lint.py` | Checks an app against this spec: colours, copied parts, headers, phone width, a clean install (18.3) | After changing an app |
@@ -229,7 +231,7 @@ With more than five nav items, the phone's bottom nav shows the first four and a
 rest. `templates/base.html` renders it; an app with its own shell uses the same markup:
 
 ```html
-<details class="menu-wrap nav-more">
+<details class="menu-wrap nav-more" data-du-menu>
   <summary class="active?"><svg class="icon">…more…</svg>More</summary>
   <div class="menu">
     <a href="…" class="menu-item active?"><svg class="icon icon-sm">…</svg>Label</a>
@@ -242,8 +244,7 @@ rest. `templates/base.html` renders it; an app with its own shell uses the same 
   page is one of the items inside it (`active` on the summary). The menu opens **upwards**, above the bar, 8px in from
   the right, and its items are rows (15px, 12px × 14px), so it never opens off the bottom of a phone screen.
 - **Glyph:** `more`.
-- **Closing:** a `<details>` opens and closes on its own; add the small script in `base.html` so a tap outside it, or
-  Escape, closes it too.
+- **Closing:** `data-du-menu` with `js/confirm.js` loaded closes it on a tap outside it, or Escape (7.8).
 - Apps don't add their own `.nav-more` rules: take `uniform.css`.
 
 ## 7. Components
@@ -268,6 +269,8 @@ Everything below is in `uniform.css` and `tailwind-components.css`. The Jinja ma
 - **Layout:** the label goes above (`.label`: caps, 12px, muted), the input full width, the hint below (`.hint`, faint). Use the `field` macro.
 - **Secrets:** never show a saved secret. Use a password input with the placeholder "Saved – leave blank to keep", and leave it blank to keep the saved one.
 - **Checkboxes:** a checkbox with a sentence label, plus a hint saying exactly what it does and doesn't do. Switches that change anything outside the app are **off by default**.
+- **On/off switch:** `<label class="du-switch"><input type="checkbox" role="switch"><span>…</span></label>`, for turning something on or off. Use one where flipping it is the whole action; in a form with a **Save** button, use a checkbox.
+- **Files:** `<input class="input" type="file">`; the browser's button is drawn in the app's style.
 - **Errors:** come back as a flash or toast with the reason and what to do ("The URL should start with http:// or https://"). Never just "Invalid input".
 - **Saving:** settings pages save per card with a **Save** button. Add **Save and test** where a connection can be tested.
 
@@ -317,7 +320,9 @@ Keep the text to one or two words. Add a dot or glyph only when the badge stands
 
 - **Trigger:** `kebab` (the glyph `more`) opens a `menu` of `menu-item`s, each with a 16px glyph and a verb ("Move to top", "Rename").
 - **Destructive items:** go last, with the `danger` class.
-- **Closing:** a menu closes on choosing an item and on clicking outside.
+- **Closing:** a menu closes on choosing an item, on clicking outside and on Escape.
+- **Without Alpine:** `<details class="menu-wrap" data-du-menu><summary class="btn-icon" aria-label="More">…</summary><div class="menu">…</div></details>`, with `js/confirm.js` loaded. Nothing else to write: it opens below its button, or above when there's no room (clear of the bottom nav), floats over cards and tables that would clip it, stays with its button as the page scrolls, and only one is open at a time.
+- **Asking first from a menu:** put `data-confirm` on the item's form as usual (7.10). The menu closes and the question shows beside the menu's button.
 - **Live pages:** pause live polling while a menu is open, so the menu isn't wiped out (see 8.3).
 
 ### 7.9 Progress
@@ -335,7 +340,9 @@ Keep the text to one or two words. Add a dot or glyph only when the badge stands
 
 **Undo instead of asking.** When the server can really put something back exactly as it was (a move to Trash, an archive, a tag), do it straight away and show a toast with **Undo**, rather than asking first. Never fake it by waiting before the server is told. The toast stays for 10 seconds, and as long as the pointer or the keyboard is on it; the thing can still be put back from its own page afterwards. Use `toast(message, "ok", { action: "Undo", onAction })` in `js/toast.js`, or `undo_url` with `partials/toast.html`. Anything that can't be put back still asks first, as below, and so does anything that reaches other people or a real device.
 
-There are no modal alerts, and never `window.confirm()`. A destructive action that can't be undone asks first with the `confirm_button` macro: an inline popover by the button with the question, **Cancel** and a danger button naming the action ("Delete this channel? Nothing more is sent to it." / Cancel / Delete channel). It closes on Cancel, Escape or a click outside. The popover floats over the page, **above the button** (below it only when there's no room above), and follows it as the page scrolls. So a scrolling table or card never clips it, gains a scrollbar or jumps to make room. `js/confirm.js` places it (`duPlace(pop, button)`), for the macro too, so Alpine apps load `js/confirm.js` as well. Use a modal only for a confirm that needs a lot of reading, and keep it rare. Apps without Alpine put `data-confirm="Question?"` on the form (or on one button) and load `js/confirm.js`, which shows the same popover; the danger button repeats the submit button's label unless `data-confirm-yes` says otherwise. In a click handler, `if (!(await duConfirm(button, question, yes))) return;` does the same.
+There are no modal alerts, and never `window.confirm()`. A destructive action that can't be undone asks first with the `confirm_button` macro: an inline popover by the button with the question, **Cancel** and a danger button naming the action ("Delete this channel? Nothing more is sent to it." / Cancel / Delete channel). It closes on Cancel, Escape or a click outside. The popover floats over the page, **above the button** (below it only when there's no room above), and follows it as the page scrolls. So a scrolling table or card never clips it, gains a scrollbar or jumps to make room. `js/confirm.js` places it (`duPlace(pop, button)`), for the macro too, so Alpine apps load `js/confirm.js` as well. Use a modal only for a confirm that needs a lot of reading, and keep it rare. Apps without Alpine put `data-confirm="Question?"` on the form (or on one button) and load `js/confirm.js` (`data-confirm-tone="plain"` for a question about something that isn't destructive, such as a restart: the yes is then the main button, not red), which shows the same popover; the danger button repeats the submit button's label unless `data-confirm-yes` says otherwise. In a click handler, `if (!(await duConfirm(button, question, yes))) return;` does the same.
+
+**Copy buttons.** `<button type="button" data-copy>Copy</button>` beside a read-only field copies it and says **Copied** (`js/confirm.js`). It works over plain `http` at home, where browsers don't offer `navigator.clipboard`, and under a strict Content-Security-Policy, which blocks `onclick`. If the browser refuses, the text is left selected and the button says so. Put `data-shown-once` on a secret shown straight after a form made it: a reload then goes back to the page instead of sending the form again.
 
 ### 7.11 Empty states (`empty_state`)
 
@@ -416,7 +423,7 @@ From DU 2.0. Class names start `du-`, because apps already had a `.chip`, a `.tl
 
 | Part | Class | For |
 |---|---|---|
-| Needs you | `du-needs` (warning), `du-needs-danger`, `du-needs-quiet`; the `needs` macro | What to act on, first on the page, with its button. At most three; more than that is a list. Quiet is for a nudge that isn't a problem |
+| Needs you | `du-needs` (warning), `du-needs-danger`, `du-needs-success`, `du-needs-quiet`; the `needs` macro | What to act on, first on the page, with its button. At most three; more than that is a list. Quiet is for a nudge that isn't a problem; success for good news with something to do, such as a film that's ready |
 | Filter chips | `du-chips` > `du-chip`; the `chips` macro | Filters with counts. A link with `aria-current="true"`, or a button with `aria-pressed`. One row that scrolls sideways, with `scroll-fade` |
 | Rows | `du-rows` > `du-row` > `du-row-lead`, `du-row-main` (`du-row-title`, `du-row-sub`), `du-row-end` | Lists of things. The lead takes a `tone-*`. The title is one line, with `title` holding the full text; the sub-line wraps |
 | Card head | `du-card-head` | A card's title and its action, above rows |
@@ -427,6 +434,8 @@ From DU 2.0. Class names start `du-`, because apps already had a `.chip`, a `.tl
 | Columns | `du-stack`, `du-cols-2`, `du-cols-3`, `du-cols-main` | One column on phones, side by side from 1024px. `main` is two thirds and one third |
 | Settings | `du-settings` | One column of cards, up to 720px wide |
 | Sign-in page | `body.du-signin` > `main.card`, with `du-signin-brand` | Pages outside the shell: sign in, first set-up |
+| Nav count | `du-nav-count`, `du-nav-count-danger` | How many are waiting, inside a nav item, in the sidebar and the bottom nav alike. Empty or `hidden` shows nothing. Give it an `aria-label` that says what it counts |
+| Text | `du-truncate`, `du-mono` | One line cut with … (put the full text in `title`); code, IDs and paths |
 | Top bar name | `topbar-brand`, with `brand` | The icon and name in the phone's top bar |
 
 `sr-only` and `text-success`, `text-info`, `text-warning` and `text-danger` are in `uniform.css` too, under Tailwind's names.
@@ -679,7 +688,7 @@ This folder is the source of truth.
 ### 18.1 How changes reach the apps
 
 This folder is the git repo `github.com/marctew/design-uniformity` (public: there's nothing secret in a design system).
-- **Releases:** on Marc's PC, `python tools/release.py 1.37` writes `version.json` and `MANIFEST.sha256`, shows what changed, signs the manifest (18.2), tags `v1.37` and pushes. Nothing reaches an app yet. GitHub's **Prepare a release** workflow can do the first part; then `git pull` and `python tools/release.py sign 1.37`.
+- **Releases:** on Marc's PC, `python tools/release.py 1.37` writes `version.json` and `MANIFEST.sha256`, shows what changed, signs the manifest (18.2), tags `v1.37` and pushes. Nothing reaches an app yet. GitHub's **Prepare a release** workflow can do the first part; then `git pull` and `python tools/release.py sign 1.37`. Answered no, or hit the wrong key at the question? Run the same command again.
 - **Two apps go first:** `python tools/release.py next 1.37` points the `next` tag at it. Docket and Headroom have `channel = "next"`, so they take it that night, or straight away with **Check now**. To try it on any other app, pin that app (`channel = "v1.37"`).
 - **Going live:** `python tools/release.py promote 1.37` checks those two over the LAN: `/healthz`, that a wrong password is refused rather than crashing (one try on each), and that the design files they serve are v1.37's. If they are, it points the `stable` tag at it. An app busy at the time takes new Python on its next restart, so give them a night when a release changes `du_*.py`. GitHub caches tag downloads for a minute or so, so a Check now straight after promoting can still say "Up to date"; try again a minute later. Every app on `stable` picks it up in its nightly check (02:30 plus up to 2 hours, spread out), or straight away with **Check now**.
 
@@ -738,7 +747,7 @@ Setting a host up:
 `.github/workflows/checks.yml` runs every `tools/check_*` that checks this repo, on every push.
 
 - **`check_css.py`:** 4.5:1 contrast for text, badges and buttons on every background, both themes and every accent; and the same tokens and classes in `uniform.css` and `tailwind-components.css`. What fails today is listed in `css_known.json`, which may only get shorter. After fixing one, run it with `--write` and read the diff.
-- **`du_lint.py <app's checkout>`:** colour names that don't exist, stray hex colours, shared parts copied or changed in the app. `--start` also installs the app from scratch in a temp folder and starts it with no data, then checks its response headers and that pages fit a 375px phone; `--url` checks a running one. Mark a colour that's meant to be there with a `du-ok` comment saying why. Keep its results out of this repo: it's public.
+- **`du_lint.py <app's checkout>`:** colour names that don't exist, stray hex colours, shared parts copied or changed in the app, a script that would run twice (`APP-STANDARD.md` 2), a page link made in a background job with no request to make it with, and an app's own ntfy or MQTT code. `--start` also installs the app from scratch in a temp folder and starts it with no data, then checks its response headers and that pages fit a 375px phone; `--url` checks a running one. Mark a colour that's meant to be there with a `du-ok` comment saying why. Keep its results out of this repo: it's public.
 
 | Date | Change | Apps up to date |
 |---|---|---|
@@ -782,3 +791,7 @@ Setting a host up:
 | 2026-12-27 | Safer releases. They're signed on Marc's PC and the updater checks the signature (18.2). Docket and Headroom take each one first, on the `next` tag, and `release.py promote` checks them before moving `stable` (18.1). A release that only changes documents no longer restarts an app. The updater refuses to go back a version by accident, and keeps its own record in a folder only root can read. Every push runs the checks, with new ones for contrast and for the two CSS files, and `du_lint.py` checks an app (18.3). The Tailwind entry's About icon used `--r-sm`, which it doesn't define, so its corners were square; now 8px, as in `uniform.css`. | – |
 | 2026-12-27 | **DU 2.0.** Hints and status text you can read: `--faint` changes in both themes, and `--success`, `--info`, `--warning` and `--danger` in light, so all of them reach 4.5:1 everywhere they're used (3.1). New parts for lists, filters, timelines, settings, sign-in and what needs you (7.18), all prefixed `du-` so no app changes until it takes them. What needs you comes before the tiles (6). Undo in place of asking first, where the server can really put it back (7.10), in `js/toast.js` and `partials/toast.html`. Rows rather than a table for things you open (7.6). A stat tile's small line wraps, and its glyph hides on phones (7.5). `needs`, `chips` and `kv` macros. | – |
 | 2026-12-27 | `du_web.py`: one copy of the sign-in safety code that each app had its own version of (`APP-STANDARD.md` 4 and 9). Client address, lockout, CSRF, safe `next=`, the home-network check and security headers. Apps move over one at a time, Headroom first. How to add a new shared file (18.1). | – |
+| 2026-12-28 | **DU 2.2**, from taking 2.x through every app. A write token can be limited to some actions, for an app that only adds things to another (`API-STANDARD.md` 3 and 12); an app takes it when it's ready. Copy on the API tokens and Webhooks cards works over plain `http` and under a strict Content-Security-Policy, with `data-copy` for any other page (7.10), and reloading after making a token no longer makes another. Long paths and addresses wrap in About, hints, banners and page headers. `.du-row-title` works on a link, and a form's hidden CSRF field no longer adds a gap at the top of a `.stack`. | Every app with the updater |
+| 2026-12-28 | **DU 2.3**: things several apps had each written for themselves. `data-du-menu` on a `<details>` menu closes it, opens it upwards near the bottom, floats it over what would clip it, and asks a question from one beside its button (7.8, in `js/confirm.js`). `du-switch`, a styled file picker (7.2), `du-nav-count`, `du-truncate`, `du-mono` and `du-needs-success` (7.18), and `data-confirm-tone="plain"` (7.10). Names and values keep their gap in a `.stack`, and the current tab has `aria-current`. `release.py` can be run again after a no. | – |
+| 2026-12-28 | **DU 2.4**: one copy of two things many apps had each written. `du_notify.py` sends pushes through ntfy and `du_mqtt.py` shows an app in Home Assistant (`APP-STANDARD.md` 15 and 16). Both need their own line in an app's `[files]` (18.1). Apps move over a few at a time. `du_lint.py` also finds scripts that run twice, page links made in a background job, and an app's own ntfy or MQTT code (18.3). Nothing about how apps look has changed. | – |
+| 2026-12-28 | **DU 2.5**: `du_mqtt.py` passes on every change of status. One that came while an app was still saving the last was missed, so its Settings could say "Connecting" when it was connected. Only an app that gives `on_status` is affected. | – |

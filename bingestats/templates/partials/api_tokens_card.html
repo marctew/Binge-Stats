@@ -11,7 +11,10 @@
       api_tokens_apps  optional, True if the app keeps other apps' inbound items (API standard draft 4): the form
                        gets a "Belongs to an app" field (posted as `app`; a write token is made when it's filled in)
                        and each token shows its app (t.app). Leave it unset and nothing changes.
-    Revoke asks first with js/confirm.js (spec 7.10) if the page loads it; without it, it just submits. -#}
+      api_tokens_actions  optional, the app's actions ([{name, title}], as in api_core.actions): Access gets "Some actions
+                       only" with a tick for each, posted as `scope=actions` and `actions`. core.token_access(form) reads
+                       it. Each token shows its own (t.actions, "a,b" or a list). Leave it unset and nothing changes.
+    Needs js/confirm.js on the page, for Copy and for Revoke to ask first (spec 7.10). -#}
 <section id="api" class="card card-pad stack" data-api-tokens>
   <h2 class="h2">API tokens</h2>
   <p class="small muted">For displays, Docket, Home Assistant and scripts that read <code>/api/v1</code>.{% if api_tokens_apps %} An app
@@ -21,12 +24,12 @@
     URL as <code>?token=</code>. Write tokens only work in the header. Give each screen or script its own token, so it can be
     revoked alone.</p>
   {% if api_token_new %}
-  <div class="banner banner-success" role="status">
+  <div class="banner banner-success" role="status" data-shown-once>
     <div class="stack">
       <div>Token for {{ api_token_new.name }}. Copy it now: it won't be shown again.</div>
       <div class="row">
-        <input class="input" readonly value="{{ api_token_new.token }}" onfocus="this.select()" style="flex:1;min-width:0;font-family:ui-monospace,monospace">
-        <button type="button" class="btn btn-ghost" onclick="navigator.clipboard.writeText(this.previousElementSibling.value);this.textContent='Copied'">Copy</button>
+        <input class="input" readonly value="{{ api_token_new.token }}" aria-label="The token" style="flex:1;min-width:0;font-family:ui-monospace,monospace">
+        <button type="button" class="btn btn-ghost" data-copy aria-live="polite">Copy</button>
       </div>
     </div>
   </div>
@@ -36,11 +39,20 @@
     <div style="flex:1;min-width:12rem"><label class="label" for="du-token-name">Name</label>
       <input id="du-token-name" name="name" class="input" placeholder="Kitchen display" required maxlength="60"></div>
     <div><label class="label" for="du-token-scope">Access</label>
-      <select id="du-token-scope" name="scope" class="input"><option value="read">Read only</option><option value="write">Read and write</option></select></div>
+      <select id="du-token-scope" name="scope" class="input"><option value="read">Read only</option><option value="write">Read and write</option>{% if api_tokens_actions %}<option value="actions">Some actions only</option>{% endif %}</select></div>
     {% if api_tokens_apps %}
     <div style="flex:1;min-width:10rem"><label class="label" for="du-token-app">Belongs to an app (optional)</label>
       <input id="du-token-app" name="app" class="input" placeholder="muddy-paws" maxlength="40" pattern="[a-z0-9][a-z0-9-]*"
              title="Lower case, digits and hyphens: the app's short name"></div>
+    {% endif %}
+    {% if api_tokens_actions %}
+    <fieldset class="du-token-actions">
+      <legend class="label">It can only</legend>
+      {% for a in api_tokens_actions %}
+      <label class="check"><input type="checkbox" name="actions" value="{{ a.name }}"> <span>{{ a.title }} <code class="small muted">{{ a.name }}</code></span></label>
+      {% endfor %}
+      <p class="hint">For another app that only adds things here. It can't read anything.</p>
+    </fieldset>
     {% endif %}
     <button class="btn btn-primary">Create</button>
   </form>
@@ -51,7 +63,7 @@
     {% for t in api_tokens %}
     <li class="row-between">
       <span class="row"><strong>{{ t.name }}</strong>
-        <span class="badge badge-muted">{{ 'read + write' if t.scope == 'write' else 'read' }}</span>
+        <span class="badge badge-muted">{% if t.actions is defined and t.actions is not none %}only {{ (t.actions if t.actions is string else t.actions | join(',')) | replace(',', ', ') or 'nothing' }}{% else %}{{ 'read + write' if t.scope == 'write' else 'read' }}{% endif %}</span>
         {% if t.app %}<span class="badge badge-muted" title="This app's own token: it keeps its items here">app: {{ t.app }}</span>{% endif %}
         <span class="small muted">{{ ('used ' ~ t.last_used) if t.last_used else 'never used' }}</span></span>
       <form method="post" action="{{ api_urls.revoke.replace('{id}', t.id | string) }}" data-confirm="Revoke {{ t.name }}? Anything using it stops working." data-confirm-yes="Revoke">
