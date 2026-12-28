@@ -159,8 +159,6 @@ def test_discovery_has_the_pin_sensors():
     ready = json.loads(out["homeassistant/sensor/bingestats/user_7_pinned_ready/config"])
     assert nxt["state_topic"] == ready["state_topic"] == "bingestats/user/7/pins"
     assert nxt["name"] == "Alex next pinned" and ready["unit_of_measurement"] == "shows"
-    gone = mqtt.removed_user_topics(cfg, 7)
-    assert "homeassistant/sensor/bingestats/user_7_pinned_ready/config" in gone and "bingestats/user/7/pins" in gone
 
 
 def test_worker_sends_arrivals_and_queued_moves(lib):

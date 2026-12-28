@@ -1,0 +1,345 @@
+{
+ "homeassistant/binary_sensor/bingestats/plex/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "binary_sensor.binge_stats_plex",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "device_class": "connectivity",
+  "name": "Plex server",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_plex",
+  "value_template": "{{ 'ON' if value_json.plex_up else 'OFF' }}"
+ },
+ "homeassistant/button/bingestats/user_7_stop/config": {
+  "availability_topic": "bingestats/status",
+  "command_topic": "bingestats/cmd/stop_user/7",
+  "default_entity_id": "button.binge_stats_stop_ollie_test",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:stop-circle-outline",
+  "name": "Stop Ollie Test's streams",
+  "payload_press": "PRESS",
+  "unique_id": "bingestats_user_7_stop"
+ },
+ "homeassistant/sensor/bingestats/active_streams/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_active_streams",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:play-network",
+  "json_attributes_topic": "bingestats/sessions",
+  "name": "Active streams",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_active_streams",
+  "unit_of_measurement": "streams",
+  "value_template": "{{ value_json.streams }}"
+ },
+ "homeassistant/sensor/bingestats/alerts/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_alerts",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:alert-circle-outline",
+  "name": "Unacknowledged alerts",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_alerts",
+  "unit_of_measurement": "alerts",
+  "value_template": "{{ value_json.alerts }}"
+ },
+ "homeassistant/sensor/bingestats/bandwidth/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_bandwidth",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "device_class": "data_rate",
+  "name": "Bandwidth",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "suggested_display_precision": 1,
+  "unique_id": "bingestats_bandwidth",
+  "unit_of_measurement": "Mbit/s",
+  "value_template": "{{ value_json.bandwidth_mbps }}"
+ },
+ "homeassistant/sensor/bingestats/bandwidth_lan/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_bandwidth_lan",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "device_class": "data_rate",
+  "name": "Bandwidth LAN",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "suggested_display_precision": 1,
+  "unique_id": "bingestats_bandwidth_lan",
+  "unit_of_measurement": "Mbit/s",
+  "value_template": "{{ value_json.lan_mbps }}"
+ },
+ "homeassistant/sensor/bingestats/bandwidth_wan/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_bandwidth_wan",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "device_class": "data_rate",
+  "name": "Bandwidth WAN",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "suggested_display_precision": 1,
+  "unique_id": "bingestats_bandwidth_wan",
+  "unit_of_measurement": "Mbit/s",
+  "value_template": "{{ value_json.wan_mbps }}"
+ },
+ "homeassistant/sensor/bingestats/direct_plays/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_direct_plays",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:play-circle",
+  "name": "Direct plays",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_direct_plays",
+  "unit_of_measurement": "streams",
+  "value_template": "{{ value_json.direct_play }}"
+ },
+ "homeassistant/sensor/bingestats/direct_streams/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_direct_streams",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:play-circle-outline",
+  "name": "Direct streams",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_direct_streams",
+  "unit_of_measurement": "streams",
+  "value_template": "{{ value_json.direct_stream }}"
+ },
+ "homeassistant/sensor/bingestats/download_queue/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_download_queue",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:download",
+  "name": "Download queue",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_download_queue",
+  "unit_of_measurement": "items",
+  "value_template": "{{ value_json.download_items }}"
+ },
+ "homeassistant/sensor/bingestats/download_speed/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_download_speed",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "device_class": "data_rate",
+  "name": "Download speed",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "suggested_display_precision": 1,
+  "unique_id": "bingestats_download_speed",
+  "unit_of_measurement": "Mbit/s",
+  "value_template": "{{ value_json.download_mbps }}"
+ },
+ "homeassistant/sensor/bingestats/plays_today/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_plays_today",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:counter",
+  "name": "Plays today",
+  "state_class": "total_increasing",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_plays_today",
+  "unit_of_measurement": "plays",
+  "value_template": "{{ value_json.plays_today }}"
+ },
+ "homeassistant/sensor/bingestats/transcodes/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_transcodes",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:cog-transfer",
+  "name": "Transcodes",
+  "state_class": "measurement",
+  "state_topic": "bingestats/state",
+  "unique_id": "bingestats_transcodes",
+  "unit_of_measurement": "streams",
+  "value_template": "{{ value_json.transcode }}"
+ },
+ "homeassistant/sensor/bingestats/user_7_next_pinned/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_ollie_test_next_pinned",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:calendar-star",
+  "json_attributes_template": "{{ value_json.next_attrs | tojson }}",
+  "json_attributes_topic": "bingestats/user/7/pins",
+  "name": "Ollie Test next pinned",
+  "state_topic": "bingestats/user/7/pins",
+  "unique_id": "bingestats_user_7_next_pinned",
+  "value_template": "{{ value_json.next }}"
+ },
+ "homeassistant/sensor/bingestats/user_7_pinned_ready/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_ollie_test_pinned_ready",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:television-classic",
+  "json_attributes_template": "{{ value_json.ready_attrs | tojson }}",
+  "json_attributes_topic": "bingestats/user/7/pins",
+  "name": "Ollie Test pinned ready",
+  "state_class": "measurement",
+  "state_topic": "bingestats/user/7/pins",
+  "unique_id": "bingestats_user_7_pinned_ready",
+  "unit_of_measurement": "shows",
+  "value_template": "{{ value_json.ready }}"
+ },
+ "homeassistant/sensor/bingestats/user_7_watching/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_ollie_test_watching",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "icon": "mdi:television-play",
+  "json_attributes_topic": "bingestats/user/7",
+  "name": "Ollie Test watching",
+  "state_topic": "bingestats/user/7",
+  "unique_id": "bingestats_user_7_watching",
+  "value_template": "{{ value_json.state }}"
+ },
+ "homeassistant/sensor/bingestats/watch_time_today/config": {
+  "availability_topic": "bingestats/status",
+  "default_entity_id": "sensor.binge_stats_watch_time_today",
+  "device": {
+   "identifiers": [
+    "bingestats"
+   ],
+   "manufacturer": "Binge Stats",
+   "model": "Test Plex",
+   "name": "Binge Stats",
+   "sw_version": "1.2.3"
+  },
+  "device_class": "duration",
+  "name": "Watch time today",
+  "state_class": "total_increasing",
+  "state_topic": "bingestats/state",
+  "suggested_display_precision": 1,
+  "unique_id": "bingestats_watch_time_today",
+  "unit_of_measurement": "h",
+  "value_template": "{{ value_json.watch_hours_today }}"
+ }
+}

@@ -637,7 +637,7 @@ Per user and per year, plus server-wide (`user_id = 0`). As built in `services/w
 
 ## 14. Home Assistant (MQTT)
 
-Off until configured in **Settings → Home Assistant**. As built in `worker/mqtt.py` (paho-mqtt 2.1, MQTT 3.1.1). The worker connects, publishes discovery configs under `{discovery_prefix}` for one device, "Binge Stats" (model: the Plex server name), and publishes state under `{base_topic}/...`. Everything is retained. Availability is `{base_topic}/status`, `online`/`offline`, with `offline` as the LWT.
+Off until configured in **Settings → Home Assistant**. As built in `worker/mqtt.py` on Design Uniformity's `du_mqtt.py` (paho-mqtt 2.1, MQTT 3.1.1). The worker connects, publishes discovery configs under `{discovery_prefix}` for one device, "Binge Stats" (model: the Plex server name), and publishes state under `{base_topic}/...`. Everything is retained. Availability is `{base_topic}/status`, `online`/`offline`, with `offline` as the LWT.
 
 | Entity | Type | Topic and value |
 |---|---|---|
@@ -652,11 +652,12 @@ Off until configured in **Settings → Home Assistant**. As built in `worker/mqt
 | Stop `{name}`'s streams | button, per tracked user | presses `PRESS` on `{base}/cmd/stop_user/{id}`; stops all of that user's streams with the default message |
 
 - **Tracked users** are ticked in Settings. The default is none, so we don't create entities for every user. Button presses for users who aren't tracked are ignored.
-- State is published when it changes (checked every worker pass, so within one poll interval) and everything again every 60 s. Discovery is published when it changes and on every (re)connect.
-- Un-tracking a user publishes empty discovery configs and an empty state topic, so HA removes the entities. The worker remembers who it published in `mqtt.published_users`, so this survives restarts.
-- Changing the broker, credentials or topics reconnects. Changing the topics leaves the old retained discovery behind; clear it from the broker if you do that.
+- State is published when it changes (the worker asks after each poll) and everything again on every (re)connect. Pinned episodes are worked out at most once a minute.
+- Un-tracking a user removes their entities from HA and clears what they were watching from the broker. The topics HA has are kept in `mqtt.published` and everyone tracked so far in `mqtt.published_users`, so this survives restarts.
+- Changing the broker, credentials or topics reconnects. Changing the topics removes the old entities and makes new ones, which start with no history.
+- A button press the broker kept (sent retained) is ignored: it would run again at every reconnect.
 - The connection status is shown in Settings (`mqtt.status`, written by the worker). The password is never shown back; leaving it blank keeps the saved one.
-- Callbacks run on paho's thread and only queue work; the worker thread does all database reads and Plex calls. A button press wakes the worker straight away.
+- `du_mqtt.py` runs `messages` and the button presses on its own thread, with its own database connections. A press wakes the worker, so the next poll is straight away.
 
 ---
 

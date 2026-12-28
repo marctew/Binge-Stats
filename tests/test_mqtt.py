@@ -1,12 +1,17 @@
-"""Home Assistant over MQTT (SPEC.md section 14), with a fake paho client."""
+"""Home Assistant over MQTT (SPEC.md section 14), with a fake paho client under Design Uniformity's du_mqtt.py."""
 import json
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from bingestats import du_mqtt
 from bingestats.services import homeassistant, settings
-from bingestats.worker.mqtt import REPUBLISH_S, MqttBridge
+from bingestats.worker import mqtt
 from bingestats.worker.poller import Poller
+
+SAVED = Path(__file__).parent / "ha_discovery.json"
 
 
 class FakeMqtt:
@@ -16,11 +21,8 @@ class FakeMqtt:
         self.client_id = client_id
         self.published: list[tuple[str, str, bool]] = []
         self.subscribed: list[str] = []
-        self.will = None
-        self.auth = None
-        self.tls = False
-        self.target = None
-        self.running = False
+        self.will = self.auth = self.target = None
+        self.tls = self.running = False
         FakeMqtt.instances.append(self)
 
     def will_set(self, topic, payload, qos=0, retain=False):
@@ -32,7 +34,7 @@ class FakeMqtt:
     def tls_set(self):
         self.tls = True
 
-    def reconnect_delay_set(self, lo, hi):
+    def reconnect_delay_set(self, **kw):
         pass
 
     def connect_async(self, host, port, keepalive=60):
@@ -47,18 +49,19 @@ class FakeMqtt:
     def disconnect(self):
         pass
 
-    def subscribe(self, topic, qos=0):
-        self.subscribed.append(topic)
+    def subscribe(self, topics):
+        self.subscribed += [t for t, _qos in topics]
 
     def publish(self, topic, payload, qos=0, retain=False):
         self.published.append((topic, payload, retain))
+        return SimpleNamespace(wait_for_publish=lambda timeout: None)
 
     # test helpers
     def connect_ok(self):
         self.on_connect(self, None, {}, SimpleNamespace(is_failure=False), None)
 
-    def deliver(self, topic, payload=b"PRESS"):
-        self.on_message(self, None, SimpleNamespace(topic=topic, payload=payload))
+    def deliver(self, topic, payload=b"PRESS", retain=False):
+        self.on_message(self, None, SimpleNamespace(topic=topic, payload=payload, retain=retain))
 
     def last(self, topic):
         found = [p for t, p, _r in self.published if t == topic]
@@ -68,19 +71,44 @@ class FakeMqtt:
         return [t for t, _p, _r in self.published]
 
 
+@pytest.fixture(autouse=True)
+def fake_paho(monkeypatch):
+    FakeMqtt.instances = []
+    monkeypatch.setattr(du_mqtt, "make_client", FakeMqtt)
+
+
 @pytest.fixture
 def stopped():
     return []
 
 
 @pytest.fixture
-def bridge(conn, stopped):
-    FakeMqtt.instances = []
-    woke = []
-    b = MqttBridge(conn, stop_user=lambda uid: stopped.append(uid) or 2, client_factory=FakeMqtt,
-                   wake=lambda: woke.append(1))
-    b.woke = woke
+def db_path(conn):
+    return conn.execute("PRAGMA database_list").fetchone()["file"]
+
+
+@pytest.fixture
+def bridge(db_path, stopped):
+    b = mqtt.link(db_path, "bingestats", lambda conn, uid: stopped.append(uid) or 2)
+
+    def look():
+        """A pass of its thread."""
+        b.once()
+        b._tell()
+    b.look = look
     return b
+
+
+@pytest.fixture
+def join(bridge):
+    """Connects, and sends everything once. Returns the fake client."""
+    def go():
+        bridge.look()
+        c = FakeMqtt.instances[-1]
+        c.connect_ok()
+        bridge.look()
+        return c
+    return go
 
 
 def enable(conn, **extra):
@@ -88,6 +116,10 @@ def enable(conn, **extra):
     settings.set(conn, "mqtt.host", "192.168.4.121")
     for k, v in extra.items():
         settings.set(conn, f"mqtt.{k}", v)
+
+
+def add_kid(conn):
+    conn.execute("INSERT INTO users (id, username, share_salt) VALUES (7, 'kid', 's')")
 
 
 @pytest.fixture
@@ -98,42 +130,40 @@ def live(conn, plex, clock, tmp_path):
     return conn
 
 
-def test_off_by_default_and_no_host(conn, bridge):
-    bridge.tick(1000)
-    assert FakeMqtt.instances == [] and settings.get(conn, "mqtt.status") == "off"
-    settings.set(conn, "mqtt.enabled", True)
-    bridge.tick(1001)
-    assert FakeMqtt.instances == [] and settings.get(conn, "mqtt.status") == "No broker host set"
+def test_it_sees_the_same_entities(monkeypatch):
+    """ha_discovery.json is what was sent before du_mqtt.py. Ids, topics and names must stay as they are, or Home Assistant
+    loses their history."""
+    monkeypatch.setattr(mqtt, "__version__", "1.2.3")
+    sent = mqtt.discovery({"mqtt.base_topic": "bingestats", "mqtt.discovery_prefix": "homeassistant"},
+                          [{"id": 7, "username": "kid", "friendly_name": "Ollie Test"}], "Test Plex", sab=True)
+    assert {t: json.loads(p) for t, p in sent.items()} == json.loads(SAVED.read_text(encoding="utf-8"))
+
+
+def test_off_by_default(conn, bridge):
+    assert settings.get(conn, "mqtt.status") == "Switched off"
+    bridge.look()
+    assert FakeMqtt.instances == [] and settings.get(conn, "mqtt.status") == "Switched off"
 
 
 def test_connects_with_lwt_auth_and_tls(conn, bridge):
     enable(conn, username="bingestats", password="pw", tls=True, port=8883)
-    bridge.tick(1000)
+    bridge.look()
     [c] = FakeMqtt.instances
     assert c.target == ("192.168.4.121", 8883) and c.auth == ("bingestats", "pw") and c.tls and c.running
     assert c.will == ("bingestats/status", "offline", True)
     assert settings.get(conn, "mqtt.status").startswith("Connecting")
     c.connect_ok()
-    assert c.subscribed == ["bingestats/cmd/#"] and c.last("bingestats/status") == "online"
-    bridge.tick(1001)
-    assert settings.get(conn, "mqtt.status") == "connected"
+    assert c.subscribed == ["bingestats/cmd/stop_user/+"] and c.last("bingestats/status") == "online"
+    bridge.look()
+    assert settings.get(conn, "mqtt.status") == "Connected"
 
 
-def test_discovery_and_state(live, bridge):
-    conn = live
-    enable(conn)
-    bridge.tick(1000)
-    c = FakeMqtt.instances[0]
-    c.connect_ok()
-    bridge.tick(1001)
+def test_discovery_and_state(live, join):
+    enable(live)
+    c = join()
     configs = {t: json.loads(p) for t, p, r in c.published if t.endswith("/config")}
     assert all(r for t, _p, r in c.published)                       # everything retained
-    streams = configs["homeassistant/sensor/bingestats/active_streams/config"]
-    assert streams["state_topic"] == "bingestats/state" and streams["json_attributes_topic"] == "bingestats/sessions"
-    assert streams["availability_topic"] == "bingestats/status"
-    assert streams["device"]["name"] == "Binge Stats" and streams["device"]["model"] == "Test Plex"
-    assert configs["homeassistant/binary_sensor/bingestats/plex/config"]["device_class"] == "connectivity"
-    assert configs["homeassistant/sensor/bingestats/bandwidth_wan/config"]["unit_of_measurement"] == "Mbit/s"
+    assert configs["homeassistant/sensor/bingestats/active_streams/config"]["device"]["model"] == "Test Plex"
     assert len({c["unique_id"] for c in configs.values()}) == len(configs) == 11   # no users tracked yet
 
     state = json.loads(c.last("bingestats/state"))
@@ -144,33 +174,22 @@ def test_discovery_and_state(live, bridge):
     assert {s["user"] for s in sessions} == {"alice", "bob"}
 
 
-def test_publishes_on_change_and_every_minute(live, bridge, plex, clock):
-    conn = live
-    enable(conn)
-    bridge.tick(1000)
-    c = FakeMqtt.instances[0]
-    c.connect_ok()
-    bridge.tick(1001)
+def test_publishes_only_what_changed(live, bridge, join):
+    enable(live)
+    c = join()
     n = len(c.published)
-    bridge.tick(1005)
-    assert len(c.published) == n                                     # nothing changed
-    conn.execute("INSERT INTO alerts (created_at, kind, detail) VALUES (1, 'server_down', '{}')")
-    bridge.tick(1010)
+    bridge.look()
+    assert len(c.published) == n
+    live.execute("INSERT INTO alerts (created_at, kind, detail) VALUES (1, 'server_down', '{}')")
+    bridge.look()
     assert c.topics()[n:] == ["bingestats/state"] and json.loads(c.last("bingestats/state"))["alerts"] == 1
-    bridge.tick(1001 + REPUBLISH_S)
-    again = c.topics()[n + 1:]
-    assert "bingestats/state" in again and "bingestats/sessions" in again
-    assert not any(t.endswith("/config") for t in again)             # discovery only when it changes
 
 
-def test_tracked_users_get_sensor_and_button_and_are_removed(live, bridge):
+def test_tracked_users_get_sensor_and_button_and_are_removed(live, bridge, join, db_path):
     conn = live
     enable(conn, tracked_users=[1001])
     conn.execute("UPDATE users SET friendly_name = 'Sarah' WHERE id = 1001")
-    bridge.tick(1000)
-    c = FakeMqtt.instances[0]
-    c.connect_ok()
-    bridge.tick(1001)
+    c = join()
     sensor = json.loads(c.last("homeassistant/sensor/bingestats/user_1001_watching/config"))
     button = json.loads(c.last("homeassistant/button/bingestats/user_1001_stop/config"))
     assert sensor["name"] == "Sarah watching" and sensor["state_topic"] == "bingestats/user/1001"
@@ -178,79 +197,149 @@ def test_tracked_users_get_sensor_and_button_and_are_removed(live, bridge):
     watching = json.loads(c.last("bingestats/user/1001"))
     assert watching["state"] == "The Jury: Murder Trial S03E02" and watching["decision"] == "direct_play"
     assert watching["streams"] == 1 and 0 <= watching["progress"] <= 100
-    assert settings.get(conn, "mqtt.published_users") == [1001]
+    assert json.loads(c.last("bingestats/user/1001/pins"))["next"] == "none"
 
+    def gone(client):
+        return [client.last(t) for t in ("homeassistant/sensor/bingestats/user_1001_watching/config",
+                                         "homeassistant/sensor/bingestats/user_1001_next_pinned/config",
+                                         "homeassistant/sensor/bingestats/user_1001_pinned_ready/config",
+                                         "homeassistant/button/bingestats/user_1001_stop/config",
+                                         "bingestats/user/1001", "bingestats/user/1001/pins")] == [""] * 6
     settings.set(conn, "mqtt.tracked_users", [])
-    bridge.tick(1002)
-    assert c.last("homeassistant/sensor/bingestats/user_1001_watching/config") == ""
-    assert c.last("homeassistant/button/bingestats/user_1001_stop/config") == ""
-    assert c.last("bingestats/user/1001") == ""
-    assert settings.get(conn, "mqtt.published_users") == []
+    before = settings.get(conn, "mqtt.published")
+    after = mqtt.link(db_path, "bingestats", None)          # untracked while the worker was stopped: gone when it's back
+    after.once()
+    FakeMqtt.instances[-1].connect_ok()
+    after.once()
+    assert gone(FakeMqtt.instances[-1])
+    settings.set(conn, "mqtt.published", before)
+    bridge.look()                                           # and at once while it's running
+    assert gone(c) and not any("user_1001" in t for t in settings.get(conn, "mqtt.published"))
+    settings.set(conn, "mqtt.tracked_users", [1001])
+    bridge.look()
+    assert json.loads(c.last("bingestats/user/1001"))["streams"] == 1
 
 
-def test_idle_user(conn, bridge):
-    conn.execute("INSERT INTO users (id, username, share_salt) VALUES (7, 'kid', 's')")
+def test_sabnzbd_sensors_come_and_go(conn, bridge, join, monkeypatch):
+    from bingestats.services import arr
+    enable(conn)
+    c = join()
+    topic = "homeassistant/sensor/bingestats/download_queue/config"
+    assert c.last(topic) is None
+    real = arr.configured
+    monkeypatch.setattr(arr, "configured", lambda conn: {**real(conn), "sabnzbd": True})
+    bridge.look()
+    assert json.loads(c.last(topic))["unit_of_measurement"] == "items"
+    monkeypatch.setattr(arr, "configured", real)
+    bridge.look()
+    assert c.last(topic) == ""
+
+
+def test_pins_are_worked_out_once_a_minute(conn, bridge, join, monkeypatch):
+    add_kid(conn)
     enable(conn, tracked_users=[7])
-    bridge.tick(1000)
-    FakeMqtt.instances[0].connect_ok()
-    bridge.tick(1001)
-    assert json.loads(FakeMqtt.instances[0].last("bingestats/user/7")) == {"state": "idle", "streams": 0, "sessions": []}
+    asked = []
+    monkeypatch.setattr(mqtt, "pins_state", lambda conn, uid, now: asked.append(uid) or {"next": "none", "ready": len(asked)})
+    c = join()
+    bridge.look()
+    assert asked == [7]
+    later = time.time() + 61
+    monkeypatch.setattr(mqtt.time, "time", lambda: later)
+    bridge.look()
+    assert asked == [7, 7] and json.loads(c.last("bingestats/user/7/pins"))["ready"] == 2
 
 
-def test_stop_button_only_for_tracked_users(conn, bridge, stopped):
-    conn.execute("INSERT INTO users (id, username, share_salt) VALUES (7, 'kid', 's')")
+def test_idle_user(conn, join):
+    add_kid(conn)
     enable(conn, tracked_users=[7])
-    bridge.tick(1000)
-    c = FakeMqtt.instances[0]
-    c.connect_ok()
-    c.deliver("bingestats/cmd/stop_user/7")
-    c.deliver("bingestats/cmd/stop_user/8")
-    c.deliver("bingestats/cmd/something_else")
-    assert bridge.woke == [1, 1]
-    bridge.tick(1001)
+    assert json.loads(join().last("bingestats/user/7")) == {"state": "idle", "streams": 0, "sessions": []}
+
+
+def test_stop_button_only_for_tracked_users(conn, bridge, join, stopped):
+    add_kid(conn)
+    enable(conn, tracked_users=[7])
+    c = join()
+    for topic in ("bingestats/cmd/stop_user/7", "bingestats/cmd/stop_user/8", "bingestats/cmd/stop_user/x"):
+        c.deliver(topic)
+    bridge.look()
     assert stopped == [7]
 
 
-def test_settings_change_reconnects_and_disable_goes_offline(conn, bridge):
+def test_a_press_the_broker_kept_does_nothing(conn, bridge, join, stopped):
+    """It stopped their streams again at every reconnect."""
+    add_kid(conn)
+    enable(conn, tracked_users=[7])
+    c = join()
+    c.deliver("bingestats/cmd/stop_user/7", retain=True)
+    bridge.look()
+    assert stopped == []
+
+
+def test_settings_change_reconnects_and_disable_goes_offline(conn, bridge, join):
     enable(conn)
-    bridge.tick(1000)
-    first = FakeMqtt.instances[0]
-    first.connect_ok()
-    bridge.tick(1001)
-    settings.set(conn, "mqtt.port", 1884)
-    bridge.tick(1002)
+    first = join()
+    settings.set(conn, "mqtt.password", "changed")
+    bridge.look()
     assert len(FakeMqtt.instances) == 2 and first.last("bingestats/status") == "offline" and not first.running
     FakeMqtt.instances[1].connect_ok()
     settings.set(conn, "mqtt.enabled", False)
-    bridge.tick(1003)
+    bridge.look()
     assert FakeMqtt.instances[1].last("bingestats/status") == "offline"
-    assert settings.get(conn, "mqtt.status") == "off"
+    assert settings.get(conn, "mqtt.status") == "Switched off"
 
 
-def test_reconnect_republishes_everything(conn, bridge):
+def test_reconnect_republishes_everything(conn, bridge, join):
     enable(conn)
-    bridge.tick(1000)
-    c = FakeMqtt.instances[0]
-    c.connect_ok()
-    bridge.tick(1001)
+    c = join()
     n = len(c.published)
     c.on_disconnect(c, None, {}, "network", None)
-    assert settings.get(conn, "mqtt.status") == "connected"          # written on the next tick
-    bridge.tick(1002)
-    assert settings.get(conn, "mqtt.status").startswith("Disconnected")
+    bridge.look()
+    assert settings.get(conn, "mqtt.status").startswith("Lost the connection")
     c.connect_ok()
-    bridge.tick(1003)
+    bridge.look()
     assert sum(1 for t in c.topics()[n:] if t.endswith("/config")) == 11
 
 
 def test_refused_connection_shows_reason(conn, bridge):
     enable(conn)
-    bridge.tick(1000)
+    bridge.look()
     c = FakeMqtt.instances[0]
-    c.on_connect(c, None, {}, SimpleNamespace(is_failure=True, __str__=lambda s: "Not authorized"), None)
-    bridge.tick(1001)
-    assert settings.get(conn, "mqtt.status").startswith("Broker refused")
+    c.on_connect(c, None, {}, 5, None)
+    bridge.look()
+    assert settings.get(conn, "mqtt.status") == "The broker refused the username or password"
     assert not any(t.endswith("/config") for t in c.topics())
+
+
+def until(what):
+    end = time.time() + 5
+    while time.time() < end and not what():
+        time.sleep(0.01)
+    return what()
+
+
+def test_a_new_base_topic_starts_again_and_clears_the_old(conn, db_path):
+    """Changing it used to leave a second, dead Binge Stats in Home Assistant."""
+    enable(conn)
+    ha = mqtt.HomeAssistant(db_path, stop_user=None)
+    try:
+        ha.look(conn)
+        assert until(lambda: FakeMqtt.instances)
+        first = FakeMqtt.instances[0]
+        first.connect_ok()
+        assert until(lambda: len(settings.get(conn, "mqtt.published")) == 11)
+        ha.look(conn)
+        assert len(FakeMqtt.instances) == 1
+        settings.set(conn, "mqtt.base_topic", "binge2")
+        ha.look(conn)
+        assert until(lambda: len(FakeMqtt.instances) == 2) and first.last("bingestats/status") == "offline"
+        second = FakeMqtt.instances[1]
+        second.connect_ok()
+        assert until(lambda: second.last("binge2/state"))
+        assert second.last("homeassistant/sensor/bingestats/active_streams/config") == ""
+        assert json.loads(second.last("homeassistant/sensor/binge2/active_streams/config"))["state_topic"] == "binge2/state"
+    finally:
+        ha.close()
+    assert second.last("binge2/status") == "offline" and settings.get(conn, "mqtt.status") == "Stopped"
 
 
 # -- settings ------------------------------------------------------------------------------

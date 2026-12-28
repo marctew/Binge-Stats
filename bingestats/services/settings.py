@@ -84,12 +84,13 @@ DEFAULTS: dict[str, Any] = {
     # Written by the worker, read by the UI.
     "worker.heartbeat_at": 0,
     "worker.last_error": "",
-    "mqtt.status": "off",
-    "mqtt.published_users": [],    # users whose discovery is out there, so untracking can remove it
+    "mqtt.status": "Switched off",
+    "mqtt.published": [],          # discovery topics Home Assistant has, so one that goes can be removed
+    "mqtt.published_users": [],    # everyone tracked so far, so untracking can clear what they were watching
 }
 
 # Keys never shown back in the UI or logged.
-STRING_LISTS = {"auth.sso_subs"}   # lists of strings; every other list is of ids
+STRING_LISTS = {"auth.sso_subs", "mqtt.published"}   # lists of strings; every other list is of ids
 SECRET_KEYS = {"plex.token", "plex.pending_token", "mqtt.password", "wrapped.server_salt",
                "sonarr.api_key", "radarr.api_key", "sabnzbd.api_key", "tmdb.api_key",
                "boxoffice.token", "headroom.token"}

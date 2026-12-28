@@ -128,8 +128,8 @@
         <p class="mt-1 text-sm text-muted">Publishes stream counts, bandwidth, Plex status and alerts to your MQTT broker, with discovery so they appear in HA as one device.</p>
       </div>
       {% set st = ha['mqtt.status'] %}
-      <span class="{{ 'badge-success' if st == 'connected' else ('badge-muted' if st == 'off' or st.startswith('Connecting') else 'badge-warning') }}">
-        {{ 'Connected' if st == 'connected' else ('Off' if st == 'off' else st) }}</span>
+      <span class="{{ 'badge-success' if st == 'Connected' else ('badge-muted' if st == 'Switched off' or st.startswith('Connecting') else 'badge-warning') }}">
+        {{ 'Off' if st == 'Switched off' else st }}</span>
     </div>
     <form method="post" action="{{ url_for('ui.settings_homeassistant') }}" class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

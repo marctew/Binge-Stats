@@ -1,41 +1,36 @@
 """Home Assistant over MQTT (SPEC.md section 14).
 
-The worker owns this. Each pass of its loop calls `MqttBridge.tick()`, which:
-
-- (re)connects when the mqtt.* settings change, or disconnects when turned off;
-- publishes HA discovery configs (and empties them for users no longer tracked);
-- publishes state when it changes, and everything again every 60 s;
-- runs "stop streams" button presses that arrived since the last pass.
-
-paho runs its network loop on its own thread. Its callbacks never touch the
-database: they set flags and queue commands, and `tick()` acts on them on the
-worker thread. A command also calls `wake()` so the worker doesn't sit out
-the rest of its poll interval.
+Design Uniformity's du_mqtt.py keeps the connection, on its own thread with its own database connections. This says what
+Home Assistant should see (`messages`) and what the "stop streams" buttons do. The worker calls `HomeAssistant.look()`
+after each poll, so a change goes out straight away.
 
 Topics, with base = mqtt.base_topic:
   {base}/status           online / offline (retained, LWT)
   {base}/state            server-wide counts as JSON
   {base}/sessions         {"sessions": [...]} attributes for Active streams
   {base}/user/{id}        one tracked user's now-watching JSON
+  {base}/user/{id}/pins   their next pinned episode, and how many pinned shows are waiting
   {base}/cmd/stop_user/{id}   button press -> stop that user's streams
+
+Home Assistant knows an entity by its unique_id and topics: tests/ha_discovery.json holds them still.
 """
 from __future__ import annotations
 
 import json
 import logging
-import queue
 import re
 import sqlite3
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Callable
 
-from .. import __version__
+from .. import __version__, db
+from ..du_mqtt import Bridge, Broker
 from ..services import activity, alerts, settings, stats
 
 log = logging.getLogger("bingestats.mqtt")
 
-REPUBLISH_S = 60
+LOOK_EVERY_S = 60     # the worker asks sooner, after each poll
 PINS_EVERY_S = 60     # next pinned / pinned ready are worked out at most this often
 PAYLOAD_PRESS = "PRESS"
 
@@ -167,11 +162,6 @@ def user_state(user_id: int, active: list) -> dict:
 
 # -- discovery ------------------------------------------------------------------------
 
-def sab_topics(cfg: dict) -> list[str]:
-    node = _slug(cfg["mqtt.base_topic"])
-    return [f"{cfg['mqtt.discovery_prefix']}/sensor/{node}/{key}/config" for key, _n, _e in SAB_ENTITIES]
-
-
 def discovery(cfg: dict, users: list, server_name: str | None, sab: bool = False) -> dict[str, str]:
     """Every discovery topic -> config payload for the current settings."""
     base, prefix = cfg["mqtt.base_topic"], cfg["mqtt.discovery_prefix"]
@@ -181,221 +171,131 @@ def discovery(cfg: dict, users: list, server_name: str | None, sab: bool = False
     common = {"availability_topic": f"{base}/status", "device": device}
     out: dict[str, str] = {}
     for key, name, comp, extra in SERVER_ENTITIES:
-        conf = {"name": name, "unique_id": f"{node}_{key}", "object_id": f"binge_stats_{key}",
+        conf = {"name": name, "unique_id": f"{node}_{key}", "default_entity_id": f"{comp}.binge_stats_{key}",
                 "state_topic": f"{base}/state", **common}
         conf.update({k: (v.format(base=base) if isinstance(v, str) and "{base}" in v else v) for k, v in extra.items()})
         out[f"{prefix}/{comp}/{node}/{key}/config"] = json.dumps(conf, sort_keys=True)
     if sab:
-        for (key, name, extra), topic in zip(SAB_ENTITIES, sab_topics(cfg)):
-            out[topic] = json.dumps({"name": name, "unique_id": f"{node}_{key}", "object_id": f"binge_stats_{key}",
+        for key, name, extra in SAB_ENTITIES:
+            out[f"{prefix}/sensor/{node}/{key}/config"] = json.dumps({"name": name, "unique_id": f"{node}_{key}", "default_entity_id": f"sensor.binge_stats_{key}",
                                      "state_topic": f"{base}/state", **common, **extra}, sort_keys=True)
     for u in users:
         uid, name = u["id"], user_name(u)
         out[f"{prefix}/sensor/{node}/user_{uid}_watching/config"] = json.dumps({
             "name": f"{name} watching", "unique_id": f"{node}_user_{uid}_watching",
-            "object_id": f"binge_stats_{_slug(name)}_watching", "icon": "mdi:television-play",
+            "default_entity_id": f"sensor.binge_stats_{_slug(name)}_watching", "icon": "mdi:television-play",
             "state_topic": f"{base}/user/{uid}", "value_template": "{{ value_json.state }}",
             "json_attributes_topic": f"{base}/user/{uid}", **common}, sort_keys=True)
         pins_topic = f"{base}/user/{uid}/pins"
         out[f"{prefix}/sensor/{node}/user_{uid}_next_pinned/config"] = json.dumps({
             "name": f"{name} next pinned", "unique_id": f"{node}_user_{uid}_next_pinned",
-            "object_id": f"binge_stats_{_slug(name)}_next_pinned", "icon": "mdi:calendar-star",
+            "default_entity_id": f"sensor.binge_stats_{_slug(name)}_next_pinned", "icon": "mdi:calendar-star",
             "state_topic": pins_topic, "value_template": "{{ value_json.next }}",
             "json_attributes_topic": pins_topic, "json_attributes_template": "{{ value_json.next_attrs | tojson }}",
             **common}, sort_keys=True)
         out[f"{prefix}/sensor/{node}/user_{uid}_pinned_ready/config"] = json.dumps({
             "name": f"{name} pinned ready", "unique_id": f"{node}_user_{uid}_pinned_ready",
-            "object_id": f"binge_stats_{_slug(name)}_pinned_ready", "icon": "mdi:television-classic",
+            "default_entity_id": f"sensor.binge_stats_{_slug(name)}_pinned_ready", "icon": "mdi:television-classic",
             "state_topic": pins_topic, "value_template": "{{ value_json.ready }}", "state_class": "measurement",
             "unit_of_measurement": "shows",
             "json_attributes_topic": pins_topic, "json_attributes_template": "{{ value_json.ready_attrs | tojson }}",
             **common}, sort_keys=True)
         out[f"{prefix}/button/{node}/user_{uid}_stop/config"] = json.dumps({
             "name": f"Stop {name}'s streams", "unique_id": f"{node}_user_{uid}_stop",
-            "object_id": f"binge_stats_stop_{_slug(name)}", "icon": "mdi:stop-circle-outline",
+            "default_entity_id": f"button.binge_stats_stop_{_slug(name)}", "icon": "mdi:stop-circle-outline",
             "command_topic": f"{base}/cmd/stop_user/{uid}", "payload_press": PAYLOAD_PRESS, **common},
             sort_keys=True)
     return out
 
 
-def removed_user_topics(cfg: dict, user_id: int) -> list[str]:
-    base, prefix, node = cfg["mqtt.base_topic"], cfg["mqtt.discovery_prefix"], _slug(cfg["mqtt.base_topic"])
-    return [f"{prefix}/sensor/{node}/user_{user_id}_watching/config",
-            f"{prefix}/sensor/{node}/user_{user_id}_next_pinned/config",
-            f"{prefix}/sensor/{node}/user_{user_id}_pinned_ready/config",
-            f"{prefix}/button/{node}/user_{user_id}_stop/config", f"{base}/user/{user_id}", f"{base}/user/{user_id}/pins"]
+# -- the connection -------------------------------------------------------------------
+
+def tracked_users(conn: sqlite3.Connection) -> list:
+    ids = settings.get(conn, "mqtt.tracked_users")
+    return conn.execute("SELECT id, username, friendly_name FROM users WHERE id IN (%s) ORDER BY id"
+                        % ",".join("?" * len(ids)), ids).fetchall() if ids else []
 
 
-# -- the bridge -----------------------------------------------------------------------
+def messages(conn: sqlite3.Connection, base: str, pins: Callable[[sqlite3.Connection, int], dict]) -> dict:
+    """Everything Home Assistant should have now, as {topic: payload}."""
+    from ..services import arr
+    cfg = {**settings.get_many(conn, "mqtt."), "mqtt.base_topic": base}      # this connection's, not one just saved
+    users = tracked_users(conn)
+    srv = conn.execute("SELECT name FROM servers ORDER BY id LIMIT 1").fetchone()
+    active = activity.list_active(conn)
+    out = {**discovery(cfg, users, srv["name"] if srv else None, sab=arr.configured(conn).get("sabnzbd", False)),
+           f"{base}/state": server_state(conn, active, time.time()),
+           f"{base}/sessions": {"sessions": [_session_attrs(a) for a in active]}}
+    live, once = {u["id"] for u in users}, set(cfg["mqtt.published_users"])
+    for uid in once - live:                  # no longer tracked: what they were watching goes from the broker too
+        out[f"{base}/user/{uid}"] = out[f"{base}/user/{uid}/pins"] = ""
+    for uid in live:
+        out[f"{base}/user/{uid}"] = user_state(uid, active)
+        out[f"{base}/user/{uid}/pins"] = pins(conn, uid)
+    if live - once:
+        settings.set(conn, "mqtt.published_users", once | live)
+    return out
 
-def paho_client(client_id: str):
-    import paho.mqtt.client as mqtt
-    return mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
 
+def link(db_path, base: str, stop_user: Callable[[sqlite3.Connection, int], int]) -> Bridge:
+    """The connection for one base topic, ready to start()."""
+    def inside(what):
+        def call(*args):
+            conn = db.connect(db_path)
+            try:
+                return what(conn, *args)
+            finally:
+                conn.close()
+        return call
 
-CONN_KEYS = ("mqtt.enabled", "mqtt.host", "mqtt.port", "mqtt.username", "mqtt.password", "mqtt.tls",
-             "mqtt.base_topic", "mqtt.discovery_prefix")
+    def broker(conn):
+        cfg = settings.get_many(conn, "mqtt.")
+        if not cfg["mqtt.enabled"]:
+            return None
+        return Broker(cfg["mqtt.host"], cfg["mqtt.port"], cfg["mqtt.username"], cfg["mqtt.password"], cfg["mqtt.tls"])
 
+    worked_out: dict[int, tuple[float, dict]] = {}
 
-class MqttBridge:
-    def __init__(self, conn: sqlite3.Connection, stop_user: Callable[[int], int],
-                 client_factory: Callable[[str], Any] = paho_client, wake: Callable[[], None] = lambda: None):
-        self.conn = conn
-        self.stop_user = stop_user
-        self.client_factory = client_factory
-        self.wake = wake
-        self.client = None
-        self._key: tuple | None = None
-        self._cfg: dict = {}
-        self.connected = False
-        self._status = "off"
-        self._just_connected = False
-        self._sent: dict[str, str] = {}
-        self._last_full = 0.0
-        self._pins_at = 0.0
-        self.commands: queue.Queue[int] = queue.Queue()
+    def pins(conn, uid):
+        at, got = worked_out.get(uid, (0.0, {}))
+        if not got or time.time() - at >= PINS_EVERY_S:
+            worked_out[uid] = (time.time(), got := pins_state(conn, uid, time.time()))
+        return got
 
-    # paho thread ----------------------------------------------------------------------
-    def _on_connect(self, client, userdata, flags, reason_code, properties=None):
-        if getattr(reason_code, "is_failure", False):
-            self.connected = False
-            self._status = f"Broker refused the connection: {reason_code}"
+    def command(conn, topic, _payload):
+        uid = topic.rsplit("/", 1)[1]
+        if not uid.isdigit() or int(uid) not in {u["id"] for u in tracked_users(conn)}:
+            log.warning("ignoring a stop press for user %s (not tracked)", uid)
             return
-        base = self._cfg["mqtt.base_topic"]
-        client.subscribe(f"{base}/cmd/#", qos=1)
-        client.publish(f"{base}/status", "online", qos=1, retain=True)
-        self.connected = True
-        self._just_connected = True
-        self._status = "connected"
-
-    def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
-        self.connected = False
-        if self._status == "connected":
-            self._status = f"Disconnected ({reason_code}), retrying"
-
-    def _on_message(self, client, userdata, msg):
-        m = re.fullmatch(re.escape(self._cfg["mqtt.base_topic"]) + r"/cmd/stop_user/(\d+)", msg.topic)
-        if m:
-            self.commands.put(int(m.group(1)))
-            self.wake()
-
-    # worker thread ----------------------------------------------------------------------
-    def _set_status(self, status: str) -> None:
-        if settings.get(self.conn, "mqtt.status") != status:
-            settings.set(self.conn, "mqtt.status", status)
-
-    def _connect(self, cfg: dict) -> None:
-        self._cfg = cfg
-        self._sent = {}
-        base = cfg["mqtt.base_topic"]
-        c = self.client_factory(f"bingestats-{_slug(base)}")
-        c.on_connect, c.on_disconnect, c.on_message = self._on_connect, self._on_disconnect, self._on_message
-        c.will_set(f"{base}/status", "offline", qos=1, retain=True)
-        if cfg["mqtt.username"]:
-            c.username_pw_set(cfg["mqtt.username"], cfg["mqtt.password"] or None)
-        if cfg["mqtt.tls"]:
-            c.tls_set()
-        c.reconnect_delay_set(1, 60)
-        self._status = f"Connecting to {cfg['mqtt.host']}:{cfg['mqtt.port']}"
         try:
-            c.connect_async(cfg["mqtt.host"], int(cfg["mqtt.port"]), keepalive=60)
-            c.loop_start()
-        except Exception as e:  # noqa: BLE001 - bad host etc; shown in Settings
-            self._status = f"Can't connect: {e}"
-        self.client = c
-        log.info("MQTT connecting to %s:%s", cfg["mqtt.host"], cfg["mqtt.port"])
+            log.info("HA stop button: stopped %d stream(s) for user %s", stop_user(conn, int(uid)), uid)
+        except Exception as e:  # noqa: BLE001 - Plex being down isn't worth a traceback
+            log.warning("HA stop button for user %s failed: %s", uid, e)
+
+    return Bridge(f"bingestats-{_slug(base)}", broker=inside(broker), messages=inside(lambda c: messages(c, base, pins)),
+                  command=inside(command), available=f"{base}/status", subscribe=[f"{base}/cmd/stop_user/+"],
+                  every=LOOK_EVERY_S, known=(inside(lambda c: settings.get(c, "mqtt.published")),
+                                             inside(lambda c, topics: settings.set(c, "mqtt.published", topics))),
+                  on_status=inside(lambda c, status: settings.set(c, "mqtt.status", status)))
+
+
+class HomeAssistant:
+    """The bridge for the base topic in Settings, replaced when that changes: every topic hangs off it."""
+
+    def __init__(self, db_path, stop_user: Callable[[sqlite3.Connection, int], int]):
+        self.db_path, self.stop_user = db_path, stop_user
+        self.base: str | None = None
+        self.bridge: Bridge | None = None
+
+    def look(self, conn: sqlite3.Connection) -> None:
+        """After each poll: send what has changed."""
+        base = settings.get(conn, "mqtt.base_topic")
+        if base == self.base:
+            self.bridge.wake()
+            return
+        self.close()
+        self.base, self.bridge = base, link(self.db_path, base, self.stop_user).start()
 
     def close(self) -> None:
-        if self.client is None:
-            return
-        try:
-            if self.connected:
-                self.client.publish(f"{self._cfg['mqtt.base_topic']}/status", "offline", qos=1, retain=True)
-            self.client.disconnect()
-            self.client.loop_stop()
-        except Exception:  # noqa: BLE001
-            log.exception("MQTT disconnect failed")
-        self.client = None
-        self.connected = False
-
-    def _publish(self, topic: str, payload: str, force: bool = False) -> None:
-        if not force and self._sent.get(topic) == payload:
-            return
-        self.client.publish(topic, payload, qos=1, retain=True)
-        self._sent[topic] = payload
-
-    def tick(self, now: float | None = None) -> None:
-        now = now or time.time()
-        cfg = settings.get_many(self.conn, "mqtt.")
-        key = tuple(cfg[k] for k in CONN_KEYS)
-        if key != self._key:
-            self.close()
-            self._key = key
-            if not cfg["mqtt.enabled"]:
-                self._status = "off"
-            elif not cfg["mqtt.host"]:
-                self._status = "No broker host set"
-            else:
-                self._connect(cfg)
-        self._cfg = cfg   # topics are part of the key, so they only change through _connect
-        self._set_status(self._status)
-        if self.client is None or not self.connected:
-            self._drain_commands(None)
-            return
-
-        tracked = set(cfg["mqtt.tracked_users"])
-        self._drain_commands(tracked)
-        if self._just_connected:
-            self._just_connected = False
-            self._sent = {}
-            self._last_full = 0
-        force = now - self._last_full >= REPUBLISH_S
-        if force:
-            self._last_full = now
-        users = self.conn.execute(
-            "SELECT id, username, friendly_name FROM users WHERE id IN (%s) ORDER BY id"
-            % ",".join("?" * len(tracked)), sorted(tracked)).fetchall() if tracked else []
-        srv = self.conn.execute("SELECT name FROM servers ORDER BY id LIMIT 1").fetchone()
-        from ..services import arr as arr_svc
-        sab = arr_svc.configured(self.conn).get("sabnzbd", False)
-        for topic, payload in discovery(self._cfg, users, srv["name"] if srv else None, sab=sab).items():
-            self._publish(topic, payload)
-        if not sab:
-            for topic in sab_topics(self._cfg):
-                if self._sent.get(topic):            # was published, SABnzbd since disconnected: remove from HA
-                    self._publish(topic, "", force=True)
-                    self._sent[topic] = ""
-        published = set(settings.get(self.conn, "mqtt.published_users"))
-        live = {u["id"] for u in users}
-        for uid in published - live:
-            for topic in removed_user_topics(self._cfg, uid):
-                self._publish(topic, "", force=True)
-                self._sent.pop(topic, None)
-        if published != live:
-            settings.set(self.conn, "mqtt.published_users", sorted(live))
-
-        base = self._cfg["mqtt.base_topic"]
-        active = activity.list_active(self.conn)
-        self._publish(f"{base}/state", json.dumps(server_state(self.conn, active, now), sort_keys=True), force)
-        self._publish(f"{base}/sessions", json.dumps({"sessions": [_session_attrs(a) for a in active]}), force)
-        for uid in sorted(live):
-            self._publish(f"{base}/user/{uid}", json.dumps(user_state(uid, active), sort_keys=True), force)
-        if force or now - self._pins_at >= PINS_EVERY_S:     # pins change slowly; no need every pass
-            self._pins_at = now
-            for uid in sorted(live):
-                self._publish(f"{base}/user/{uid}/pins", json.dumps(pins_state(self.conn, uid, now), sort_keys=True), force)
-
-    def _drain_commands(self, tracked: set[int] | None) -> None:
-        while True:
-            try:
-                uid = self.commands.get_nowait()
-            except queue.Empty:
-                return
-            if tracked is None or uid not in tracked:
-                log.warning("ignoring stop command for user %s (not tracked)", uid)
-                continue
-            try:
-                n = self.stop_user(uid)
-                log.info("HA stop button: stopped %d stream(s) for user %s", n, uid)
-            except Exception as e:  # noqa: BLE001 - a Plex error mustn't take the loop down
-                log.warning("HA stop button for user %s failed: %s", uid, e)
+        if self.bridge is not None:
+            self.bridge.stop()

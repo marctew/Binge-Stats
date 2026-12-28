@@ -283,10 +283,10 @@ def test_api(app, app_conn):
 
 
 def test_mqtt_download_sensors(synced):
-    from bingestats.worker.mqtt import discovery, sab_topics, server_state
+    from bingestats.worker.mqtt import discovery, server_state
     cfg = {"mqtt.base_topic": "bingestats", "mqtt.discovery_prefix": "homeassistant"}
-    assert all(t in discovery(cfg, [], "Plex", sab=True) for t in sab_topics(cfg))
-    assert not any(t in discovery(cfg, [], "Plex", sab=False) for t in sab_topics(cfg))
+    extra = set(discovery(cfg, [], "Plex", sab=True)) - set(discovery(cfg, [], "Plex", sab=False))
+    assert extra == {f"homeassistant/sensor/bingestats/download_{x}/config" for x in ("queue", "speed")}
     st = server_state(synced, [], NOW)
     assert st["download_items"] == 2 and st["download_mbps"] == 100.0
 

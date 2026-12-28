@@ -20,7 +20,7 @@ from ..services import activity, settings
 from ..services.notify import Notifier
 from .jobs_runner import JobRunner, schedule_due
 from .downloads import DownloadWatcher
-from .mqtt import MqttBridge
+from .mqtt import HomeAssistant
 from .poller import Poller
 from .webhook_sender import WebhookSender
 from ..services import pin_notify
@@ -62,10 +62,13 @@ class Worker:
         self.notifier = Notifier(self.conn, cfg.db_path, poster_fetch=self._poster)
         self.downloads = DownloadWatcher(cfg.db_path, self.stop)
         self.webhooks = WebhookSender(cfg.db_path, self.stop)
-        self.mqtt = MqttBridge(self.conn, stop_user=self._stop_user, wake=self.nudge.set)
+        self.mqtt = HomeAssistant(cfg.db_path, stop_user=self._stop_user)
 
-    def _stop_user(self, user_id: int) -> int:
-        return activity.stop_user_sessions(self.conn, user_id, client=self.client)
+    def _stop_user(self, conn, user_id: int) -> int:
+        """A "stop streams" button in Home Assistant, on the MQTT thread."""
+        n = activity.stop_user_sessions(conn, user_id, client=self.client)
+        self.nudge.set()                    # poll now, so Home Assistant sees them go
+        return n
 
     def _poster(self, path: str) -> bytes | None:
         if self.client is None:
@@ -189,7 +192,7 @@ class Worker:
             except Exception:  # noqa: BLE001
                 log.exception("recently added check failed")
             try:
-                self.mqtt.tick()
+                self.mqtt.look(self.conn)
             except Exception:  # noqa: BLE001
                 log.exception("MQTT publish failed")
             try:
