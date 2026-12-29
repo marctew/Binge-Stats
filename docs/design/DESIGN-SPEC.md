@@ -322,6 +322,7 @@ Keep the text to one or two words. Add a dot or glyph only when the badge stands
 - **Destructive items:** go last, with the `danger` class.
 - **Closing:** a menu closes on choosing an item, on clicking outside and on Escape.
 - **Without Alpine:** `<details class="menu-wrap" data-du-menu><summary class="btn-icon" aria-label="More">…</summary><div class="menu">…</div></details>`, with `js/confirm.js` loaded. Nothing else to write: it opens below its button, or above when there's no room (clear of the bottom nav), floats over cards and tables that would clip it, stays with its button as the page scrolls, and only one is open at a time.
+- **A button at the left of its row:** `class="menu left"`, so the menu lines up with its left edge and opens to the right.
 - **Asking first from a menu:** put `data-confirm` on the item's form as usual (7.10). The menu closes and the question shows beside the menu's button.
 - **Live pages:** pause live polling while a menu is open, so the menu isn't wiped out (see 8.3).
 
@@ -425,6 +426,7 @@ From DU 2.0. Class names start `du-`, because apps already had a `.chip`, a `.tl
 |---|---|---|
 | Needs you | `du-needs` (warning), `du-needs-danger`, `du-needs-success`, `du-needs-quiet`; the `needs` macro | What to act on, first on the page, with its button. At most three; more than that is a list. Quiet is for a nudge that isn't a problem; success for good news with something to do, such as a film that's ready |
 | Filter chips | `du-chips` > `du-chip`; the `chips` macro | Filters with counts. A link with `aria-current="true"`, or a button with `aria-pressed`. One row that scrolls sideways, with `scroll-fade` |
+| Radio chips | `label.du-chip` > `input type="radio"`, `span` | One of a few in a form, where a drop-down would hide the choices. It's a real radio, so it posts and works from the keyboard. In a `fieldset` with a `legend` |
 | Rows | `du-rows` > `du-row` > `du-row-lead`, `du-row-main` (`du-row-title`, `du-row-sub`), `du-row-end` | Lists of things. The lead takes a `tone-*`. The title is one line, with `title` holding the full text; the sub-line wraps |
 | Card head | `du-card-head` | A card's title and its action, above rows |
 | Bulk bar | `du-bulkbar` | "3 picked" and what to do with them. Only there while something's ticked. Sits above the bottom nav |
@@ -435,6 +437,8 @@ From DU 2.0. Class names start `du-`, because apps already had a `.chip`, a `.tl
 | Settings | `du-settings` | One column of cards, up to 720px wide |
 | Sign-in page | `body.du-signin` > `main.card`, with `du-signin-brand` | Pages outside the shell: sign in, first set-up |
 | Nav count | `du-nav-count`, `du-nav-count-danger` | How many are waiting, inside a nav item, in the sidebar and the bottom nav alike. Empty or `hidden` shows nothing. Give it an `aria-label` that says what it counts |
+| Quiet count | `du-nav-count-quiet` | How many there are, with nothing to do about it: a library's 412 albums. The accent one is for things that are waiting |
+| Folding card | `details.card.du-fold` > `summary` (title, `du-fold-end`), `card-pad` | A section most people skip, or one that's long. The end of its heading can say what's inside ("22:00 to 07:00"). Never hide something that needs attention in one |
 | Text | `du-truncate`, `du-mono` | One line cut with … (put the full text in `title`); code, IDs and paths |
 | Top bar name | `topbar-brand`, with `brand` | The icon and name in the phone's top bar |
 
@@ -503,7 +507,7 @@ There are 82 glyphs in `glyphs/`. Binge Stats' set is the core; the rest were ad
 | Files and views | `folder` `file` `file-text` `archive` `move` `list` `cube` (a 3D model) |
 | Direction | `chevron-up` `chevron-down` `chevron-left` `chevron-right` |
 | Status | `info` `alert` `check-circle` `bolt` `buffer` `clock` `calendar` |
-| Media and playback | `play` `pause` `stop` `tv` `film` `image` `music` |
+| Media and playback | `play` `pause` `stop` `previous` `next` `shuffle` `repeat` `volume` `mute` `tv` `film` `image` `music` |
 | Devices and network | `device` `monitor` `server` `chip` `lan` `wan` `door` `headset` (a VR headset) `headphones` `mic` |
 | Maps and outdoors | `map` `route` `pin` `paw` |
 | Weather | `sun` `cloud` `rain` `wind` `thermometer` |
@@ -596,6 +600,7 @@ These are Apache ECharts with one shared theme, from Binge Stats' `static/js/cha
 
 - **Three preferences:** Dark (the default), Light and System. They're stored per user if the app has logins, otherwise in `localStorage` under "theme". The control is the sun / moon / monitor segmented control in the sidebar footer.
 - **Setting the theme:** `data-theme` is set before first paint by the inline script in `partials/theme_head.html`, so the wrong theme never flashes. "System" follows the OS and reloads when the OS flips, so charts redraw. It doesn't reload for the flip Chrome makes when it previews a print (it previews in the light scheme), which would shut the print dialog.
+- **With no inline scripts:** set `theme_js` to the address of `js/theme.js` for every template (`"js/theme.js" = "<app>/static/design/theme.js"` in `[files]`, 18.1). `theme_head.html` and `theme_switch.html` then load it instead of their own inline scripts, so the Content-Security-Policy is `script-src 'self'` with no hashes to keep in step. It's loaded without `defer`, before the stylesheets, so nothing flashes. An app that isn't Jinja loads the file itself; its top says how. Not setting it changes nothing.
 - **Checking both:** every screen is checked in both themes. The usual traps:
   - images or maps that only suit one theme. Binge darkens OpenStreetMap tiles in dark mode with a CSS filter; Google maps take the theme as their colour scheme (7.16).
   - hard-coded `white` or `black`, or any hex. Use tokens. The only exceptions are:
@@ -726,6 +731,19 @@ health = "http://127.0.0.1:8765/healthz" # anything below 500 counts as up
 
 **claude-ops** controls the Proxmox host, so it never takes the JavaScript automatically: its copy is updated by hand.
 
+**Holding and sending from Control Room** (DU 2.6). Put Control Room's address in `/etc/design-uniformity/control` on an app's host, by hand, owned by root:
+
+```
+http://<control room>:8800
+```
+
+then run `sudo python3 du_sync.py install /etc/design-uniformity/<app>.toml` once more, for the timer that asks. From then on:
+- **Every five minutes, and after every run, the updater reports** which release the app is on, how the last run went and why, which commit it's on, and whether that's behind GitHub or has uncommitted changes. Control Room shows it on Design versions.
+- **Hold:** the nightly update waits. **Check now** and **Roll back** on the app itself still work.
+- **Send now:** the app updates at its next report, held or not, as if Check now had been pressed.
+- **That's all it can do.** The answer is two yes-or-noes. It can't choose a release, a file or a command, and signatures (18.2) are checked as always. No answer, or one that makes no sense, counts as no hold, so Control Room being down never stops an update.
+- Without the file, nothing is sent anywhere.
+
 ### 18.2 Signed releases
 
 The updater runs as root on every app's host, so whoever can publish a release can run code there. A signature means getting into the GitHub account isn't enough.
@@ -795,3 +813,4 @@ Setting a host up:
 | 2026-12-28 | **DU 2.3**: things several apps had each written for themselves. `data-du-menu` on a `<details>` menu closes it, opens it upwards near the bottom, floats it over what would clip it, and asks a question from one beside its button (7.8, in `js/confirm.js`). `du-switch`, a styled file picker (7.2), `du-nav-count`, `du-truncate`, `du-mono` and `du-needs-success` (7.18), and `data-confirm-tone="plain"` (7.10). Names and values keep their gap in a `.stack`, and the current tab has `aria-current`. `release.py` can be run again after a no. | – |
 | 2026-12-28 | **DU 2.4**: one copy of two things many apps had each written. `du_notify.py` sends pushes through ntfy and `du_mqtt.py` shows an app in Home Assistant (`APP-STANDARD.md` 15 and 16). Both need their own line in an app's `[files]` (18.1). Apps move over a few at a time. `du_lint.py` also finds scripts that run twice, page links made in a background job, and an app's own ntfy or MQTT code (18.3). Nothing about how apps look has changed. | – |
 | 2026-12-28 | **DU 2.5**: `du_mqtt.py` passes on every change of status. One that came while an app was still saving the last was missed, so its Settings could say "Connecting" when it was connected. Only an app that gives `on_status` is affected. | – |
+| 2026-12-28 | **DU 2.6**: Control Room can hold an app's design updates or send one now, and shows why one is waiting (18.1). New parts: playback glyphs (9.3), radio chips, a folding card and a quieter count (7.18), and menus that open from the left (7.8). `js/theme.js` does the theme with no inline script (13). `du_web.py` works in apps without Flask, and display pages may be framed with nothing to set (`API-STANDARD.md` 9). A token can be limited to an app's own inbound items (`API-STANDARD.md` 3). `du_lint.py` accepts a script loaded by its plain address (`APP-STANDARD.md` 2). An app that sets nothing new looks and works as before, except that its display pages may be framed. | – |

@@ -2,7 +2,9 @@
 token, where a sign-in may send you, and the security headers.
 
 Carried into each app by the design updater (like du_flask.py): don't edit it in an app; change it in design-uniformity.
-Needs Flask and nothing else. The app keeps its own passwords, users, sessions and pages.
+The app keeps its own passwords, users, sessions and pages. Written for Flask, and there's nothing else to install.
+An app without Flask uses the ones that take plain values: real_addr, outside, Lockout, too_many, same_token, safe_next
+and headers.
 
     from . import du_web
     lockout = du_web.Lockout()
@@ -19,15 +21,24 @@ Needs Flask and nothing else. The app keeps its own passwords, users, sessions a
 The lockout is in memory, so per process: one worker (APP-STANDARD 1). ProxyFix must have x_for=0, or remote_addr is
 whatever X-Forwarded-For the client makes up.
 """
+import base64
+import hashlib
 import hmac
 import ipaddress
+import re
 import secrets
 import threading
 import time
 from importlib import import_module
 from urllib.parse import urlsplit
 
-from flask import request, session
+try:
+    from flask import request, session
+except ImportError:
+    class _NoFlask:
+        def __getattr__(self, name):
+            raise RuntimeError("This part of du_web.py needs Flask. The top of the file lists what doesn't.")
+    request = session = _NoFlask()
 
 MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 
@@ -47,17 +58,22 @@ def client_addr(trusted) -> str:
     return real_addr(request.remote_addr, request.headers.get("CF-Connecting-IP"), trusted)
 
 
-def from_outside(trusted) -> bool:
+def outside(peer, names, trusted) -> bool:
     """Not from the home network, for /setup (APP-STANDARD 9): through the tunnel, or an address that isn't private.
-    Either Cloudflare header from anywhere counts: making one up only shuts the faker out."""
-    if trusted and request.remote_addr == trusted:
+    `names`: the request's headers. Either Cloudflare one from anywhere counts: making one up only shuts the faker out."""
+    if trusted and peer == trusted:
         return True
-    if "CF-Connecting-IP" in request.headers or "CF-Ray" in request.headers:
+    if {"cf-connecting-ip", "cf-ray"} & {str(n).lower() for n in dict(names)}:
         return True
     try:
-        return not ipaddress.ip_address(request.remote_addr or "").is_private
+        return not ipaddress.ip_address(peer or "").is_private
     except ValueError:
         return True
+
+
+def from_outside(trusted) -> bool:
+    """outside for the current request."""
+    return outside(request.remote_addr, request.headers, trusted)
 
 
 # ---------- the lockout ----------
@@ -170,12 +186,14 @@ def csrf_token() -> str:
     return session["csrf"]
 
 
+def same_token(sent, want) -> bool:
+    """`sent` is the token, and there is one. Compared as bytes: compare_digest raises on a str that isn't ASCII."""
+    return bool(want) and hmac.compare_digest(str(sent or "").encode(), str(want).encode())
+
+
 def csrf_ok() -> bool:
-    """The request carries the session's token, in X-CSRF-Token or a csrf_token field. Compared as bytes: compare_digest
-    raises on a str that isn't ASCII."""
-    want = session.get("csrf") or ""
-    sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token") or ""
-    return bool(want) and hmac.compare_digest(str(sent).encode(), str(want).encode())
+    """The request carries the session's token, in X-CSRF-Token or a csrf_token field."""
+    return same_token(request.headers.get("X-CSRF-Token") or request.form.get("csrf_token"), session.get("csrf"))
 
 
 # ---------- next= ----------
@@ -198,6 +216,38 @@ CSP = {"default-src": "'self'", "img-src": "'self' data:", "script-src": "'self'
        "connect-src": "'self'", "form-action": "'self'", "base-uri": "'self'", "frame-ancestors": "'none'"}
 
 
+def policy(extra=None) -> str:
+    """The Content-Security-Policy, with `extra` sources added: see security_headers."""
+    extra, out = dict(extra or {}), []
+    for name in dict.fromkeys([*CSP, *extra]):
+        more = extra.get(name) or ""
+        more = (more() if callable(more) else more) or ""
+        words = f"{CSP.get(name, chr(39) + 'self' + chr(39))} {more}".split()
+        if len(words) > 1:
+            words = [w for w in words if w != "'none'"]
+        out.append(f"{name} {' '.join(dict.fromkeys(words))}")
+    return "; ".join(out)
+
+
+def headers(extra=None) -> dict:
+    """What security_headers sends, for servers that aren't Flask. Pocket ID's origin has to be in extra["form-action"]."""
+    csp = policy(extra)
+    return {"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
+            **({"X-Frame-Options": "DENY"} if "frame-ancestors 'none'" in csp else {})}
+
+
+def _display_policy(csp, resp) -> str:
+    """A display page (du_api's @display) is for other screens to show in a frame, so any site may. It only reads, and
+    in a frame on another site it has the token in its address or nothing: the admin's cookie isn't sent there. Its
+    shell (templates/display/base.html) has one inline script, allowed by its hash."""
+    parts = dict(p.split(" ", 1) for p in csp.split("; "))
+    if resp.mimetype == "text/html" and not resp.is_streamed:
+        for s in re.findall(r"<script>(.*?)</script>", resp.get_data(as_text=True), re.S):
+            parts["script-src"] += f" 'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'"
+    parts.update({"form-action": "'none'", "frame-ancestors": "*"})
+    return "; ".join(f"{k} {v}" for k, v in parts.items())
+
+
 def security_headers(app, prefix, extra=None):
     """Send the Content-Security-Policy, X-Frame-Options, X-Content-Type-Options and Referrer-Policy on every response.
 
@@ -206,8 +256,9 @@ def security_headers(app, prefix, extra=None):
     'none'. Pocket ID's origin goes into form-action by itself while sign-in with it is set up under `prefix`, as
     du_auth's own settings are: without it the sign-in button silently does nothing (APP-STANDARD 14).
 
-    A header the page set itself is left alone, so a sandboxed file or a display page keeps its own. A page that sets
-    its own frame-ancestors gets no X-Frame-Options, which would contradict it."""
+    A header the page set itself is left alone, so a sandboxed file keeps its own. A page that sets its own
+    frame-ancestors gets no X-Frame-Options, which would contradict it. Display pages (du_api's @display) may be framed
+    by any site, with nothing to set."""
     extra = dict(extra or {})
     try:
         du_auth = import_module(f"{__package__}.du_auth" if __package__ else "du_auth")
@@ -216,24 +267,19 @@ def security_headers(app, prefix, extra=None):
             raise                   # du_auth is there, but something it needs isn't
         du_auth = None
 
-    def policy():
-        out = []
-        for name in dict.fromkeys([*CSP, *extra]):
-            more = extra.get(name) or ""
-            more = (more() if callable(more) else more) or ""
-            if name == "form-action" and du_auth:
-                more = f"{more} {du_auth.form_action_source(prefix, app.config)}"
-            words = f"{CSP.get(name, chr(39) + 'self' + chr(39))} {more}".split()
-            if len(words) > 1:
-                words = [w for w in words if w != "'none'"]
-            out.append(f"{name} {' '.join(dict.fromkeys(words))}")
-        return "; ".join(out)
+    if du_auth:
+        given = extra.get("form-action")
+        extra["form-action"] = lambda: (f"{(given() if callable(given) else given) or ''} "
+                                        f"{du_auth.form_action_source(prefix, app.config)}")
 
     @app.after_request
     def _security_headers(resp):
         own = resp.headers.get("Content-Security-Policy")
         if own is None:
-            own = resp.headers["Content-Security-Policy"] = policy()
+            own = policy(extra)
+            if getattr(app.view_functions.get(request.endpoint or ""), "_du_display", False):
+                own = _display_policy(own, resp)
+            resp.headers["Content-Security-Policy"] = own
         if "frame-ancestors" not in own or "frame-ancestors 'none'" in own:
             resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")

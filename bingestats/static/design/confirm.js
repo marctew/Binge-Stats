@@ -19,7 +19,7 @@
  * Menus: <details class="menu-wrap" data-du-menu><summary class="btn-icon" aria-label="More">…</summary>
  * <div class="menu">…</div></details>. It opens below its button, or above when there's no room, over whatever would
  * clip it. One is open at a time. It closes on choosing an item, a tap outside or Escape. A question asked from an
- * item shows beside the menu's button once the menu has closed. The phone's More (.nav-more) takes it too.
+ * item shows beside the menu's button once the menu has closed. class="menu left" lines it up with its button's left. The phone's More (.nav-more) takes it too.
  *
  * Two more small things for plain pages, with no inline handlers, so a strict Content-Security-Policy is fine:
  *   <input readonly value="…"> <button type="button" data-copy>Copy</button>
@@ -152,7 +152,7 @@
     var r = button.getBoundingClientRect(), vw = document.documentElement.clientWidth;
     var w = menu.offsetWidth, h = menu.offsetHeight, top = r.bottom + 4;
     if (top + h > bottom - EDGE) top = Math.max(EDGE, Math.min(r.top - 4 - h, bottom - EDGE - h));
-    var left = Math.max(EDGE, Math.min(r.right - w, vw - w - EDGE));
+    var left = Math.max(EDGE, Math.min(menu.classList.contains("left") ? r.left : r.right - w, vw - w - EDGE));
     menu.style.top = top + "px";
     menu.style.left = left + "px";
     var at = menu.getBoundingClientRect();        // a blurred bar or a transform moves where "fixed" counts from

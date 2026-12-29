@@ -24,7 +24,8 @@ for /api/v1/inbound/, `add_inbound` and the inbound key and reopen rules, per-ac
 (`local_time`, `local_out`), and `webhook_matches` for the event-type and source filters.
 
 Tokens for some actions only (v2.2), optional too: `check_token` may return `actions`, and the gate then
-lets that token use those actions and read meta, and nothing else. `core.token_access(form)` reads the
+lets that token use those actions and read meta, and nothing else. An action called "inbound" (v2.6) is the inbound
+routes: an app's token that can only keep its own items here. `core.token_access(form)` reads the
 tokens card's form.
 
 The standard's routes get the standard's error shape, `{"error": "...", "code": "..."}`. An app
@@ -48,6 +49,7 @@ from typing import Any, Callable
 from flask import current_app, g, has_request_context, jsonify, request
 
 API_VERSION = 1
+INBOUND = "inbound"                # in a token's `actions`: the inbound routes, not an action
 CODES = ("bad_request", "unauthorised", "forbidden", "not_found", "rate_limited", "busy", "upstream", "error")
 STATUS_CODE = {400: "bad_request", 401: "unauthorised", 403: "forbidden", 404: "not_found", 429: "rate_limited",
                503: "busy", 502: "upstream"}
@@ -214,6 +216,8 @@ class ApiCore:
     def add_action(self, name: str, title: str, body: dict, when: Callable[[], bool] | None = None,
                    limit: str | None = None) -> None:
         """`limit` ("10/hour") is on top of the token's own rate; enforce it with `over_limit(name)`."""
+        if name == INBOUND:
+            raise ValueError(f"'{INBOUND}' means the inbound routes in a token's actions: call this one something else.")
         a = {"name": name, "title": title, "body": body, "_when": when}
         if limit:
             parse_limit(limit)
@@ -257,7 +261,7 @@ class ApiCore:
                         if (a["_when"] is None or a["_when"]()) and (whole or a["name"] in only)],
             "displays": list(self.displays) if whole else [],
             "events": list(self.events) if whole else [],
-            **({"inbound": self.inbound} if self.inbound and whole else {}),
+            **({"inbound": self.inbound} if self.inbound and (whole or INBOUND in only) else {}),
         }
 
     def token_access(self, form) -> tuple[str, str | None]:
@@ -267,11 +271,14 @@ class ApiCore:
         scope = form.get("scope")
         if scope != "actions":
             return ("write" if scope == "write" else "read"), None
-        picked, known = set(form.getlist("actions")), [a["name"] for a in self.actions]
+        picked = set(form.getlist("actions"))
+        known = [a["name"] for a in self.actions] + ([INBOUND] if self.inbound else [])
         if not picked:
             raise ValueError("Tick at least one action the token can use.")
         if picked - set(known):
             raise ValueError("That isn't one of this app's actions.")
+        if INBOUND in picked and not (form.get("app") or "").strip():
+            raise ValueError("Say which app the token belongs to, so its items can be kept apart.")
         return "write", ",".join(n for n in known if n in picked)
 
     # -- answers -----------------------------------------------------------------------------------
@@ -339,7 +346,8 @@ class ApiCore:
             g.api_identity = Identity("token", row["scope"], row["id"], row.get("name", ""), from_url,
                                       row.get("app") or None, only)
             # Checked here, not in each route, so an app's older routes and any added later are covered as well
-            if only is not None and request.path not in ("/api/v1/meta", *(f"/api/v1/actions/{n}" for n in only)):
+            if only is not None and request.path not in ("/api/v1/meta", *(f"/api/v1/actions/{n}" for n in only)) \
+                    and not (INBOUND in only and request.path.startswith("/api/v1/inbound/")):
                 return self._refuse("forbidden", SOME_ACTIONS.format(", ".join(only) or "nothing"), 403)
         elif self.is_admin_session():
             g.api_identity = Identity("session", "write", None, "Admin session")

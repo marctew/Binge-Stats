@@ -13,7 +13,7 @@
                        and each token shows its app (t.app). Leave it unset and nothing changes.
       api_tokens_actions  optional, the app's actions ([{name, title}], as in api_core.actions): Access gets "Some actions
                        only" with a tick for each, posted as `scope=actions` and `actions`. core.token_access(form) reads
-                       it. Each token shows its own (t.actions, "a,b" or a list). Leave it unset and nothing changes.
+                       it. With api_tokens_apps as well there's a tick for keeping an app's own items here ("inbound"). Each token shows its own (t.actions, "a,b" or a list). Leave it unset and nothing changes.
     Needs js/confirm.js on the page, for Copy and for Revoke to ask first (spec 7.10). -#}
 <section id="api" class="card card-pad stack" data-api-tokens>
   <h2 class="h2">API tokens</h2>
@@ -51,6 +51,7 @@
       {% for a in api_tokens_actions %}
       <label class="check"><input type="checkbox" name="actions" value="{{ a.name }}"> <span>{{ a.title }} <code class="small muted">{{ a.name }}</code></span></label>
       {% endfor %}
+      {% if api_tokens_apps %}<label class="check"><input type="checkbox" name="actions" value="inbound"> <span>Keep its own items here (say which app)</span></label>{% endif %}
       <p class="hint">For another app that only adds things here. It can't read anything.</p>
     </fieldset>
     {% endif %}
