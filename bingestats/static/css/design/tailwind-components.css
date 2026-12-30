@@ -374,6 +374,9 @@ a.du-row:hover { background: rgb(var(--surface-2) / 0.4); }
 .about-list a:hover { color: rgb(var(--text)); }
 .about-note { margin-top: 16px; }
 
+/* Day and time boxes (16): iOS gives these a width and height of their own, so they spill out of a narrow column. */
+.input:where([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]) { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; }
+.input::-webkit-date-and-time-value { min-height: 20px; margin: 0; line-height: 20px; text-align: left; }
 /* No zoom on focus (16): iOS zooms the page into any text field under 16px when it's tapped, and doesn't zoom back
    out. On touch screens every typed field is 16px, whatever an app's own styles say. Never fix this with
    maximum-scale or user-scalable=no in the viewport: that stops people pinching to zoom too. */
